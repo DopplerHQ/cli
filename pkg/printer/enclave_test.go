@@ -2,6 +2,7 @@ package printer
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -228,5 +229,91 @@ func TestSecretsTableMixedRawAndComputedVisibility(t *testing.T) {
 	}
 	if got := strings.Count(out, "[MASKED]"); got != 1 {
 		t.Errorf("expected 1 [MASKED] cell, got %d\noutput:\n%s", got, out)
+	}
+}
+
+func TestSecretsTableFailsClosedOnVisibility(t *testing.T) {
+	tests := []struct {
+		name       string
+		visibility string
+		reveal     bool
+		want       string
+	}{
+		{name: "restricted with value is hidden", visibility: "restricted", reveal: false, want: "[RESTRICTED]"},
+		{name: "restricted with value is hidden with reveal", visibility: "restricted", reveal: true, want: "[RESTRICTED]"},
+		{name: "empty visibility is masked", visibility: "", reveal: false, want: "[MASKED]"},
+		{name: "empty visibility is revealed with reveal", visibility: "", reveal: true, want: "value"},
+		{name: "unknown visibility is masked", visibility: "secret-ish", reveal: false, want: "[MASKED]"},
+	}
+
+	for _, tt := range tests {
+		for _, raw := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/raw=%v", tt.name, raw), func(t *testing.T) {
+				// Service tokens receive restricted values, so the value is non-nil.
+				secrets := map[string]models.ComputedSecret{
+					testSecretName: {
+						Name:               testSecretName,
+						RawValue:           strPtr(testRawValue),
+						ComputedValue:      strPtr(testComputedValue),
+						RawVisibility:      tt.visibility,
+						ComputedVisibility: tt.visibility,
+					},
+				}
+				out := captureStdout(t, func() {
+					Secrets(secrets, []string{}, false, false, raw, false, false, false, tt.reveal)
+				})
+
+				// Columns: name, value, [raw value,] note. tableColumn joins
+				// the header with the single row's cell.
+				type column struct {
+					header string
+					value  string
+				}
+				cols := map[int]column{1: {"VALUE", testComputedValue}}
+				if raw {
+					cols[2] = column{"RAW VALUE", testRawValue}
+				}
+				for i, c := range cols {
+					want := tt.want
+					if want == "value" {
+						want = c.value
+					}
+					if got := tableColumn(out, i); got != c.header+want {
+						t.Errorf("column %d = %q, want %q\noutput:\n%s", i, got, c.header+want, out)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestSecretsJSONAndPlainShowRestrictedValue(t *testing.T) {
+	// A service token receives restricted values. Only the table hides them;
+	// JSON and plain output still print the real value.
+	secrets := map[string]models.ComputedSecret{
+		testSecretName: {
+			Name:               testSecretName,
+			RawValue:           strPtr(testRawValue),
+			ComputedValue:      strPtr(testComputedValue),
+			RawVisibility:      "restricted",
+			ComputedVisibility: "restricted",
+		},
+	}
+
+	jsonOut := captureStdout(t, func() {
+		Secrets(secrets, []string{}, true, false, true, false, false, false, false)
+	})
+	if !strings.Contains(jsonOut, testComputedValue) || !strings.Contains(jsonOut, testRawValue) {
+		t.Errorf("JSON output should contain the restricted values\noutput:\n%s", jsonOut)
+	}
+	if strings.Contains(jsonOut, "[RESTRICTED]") {
+		t.Errorf("JSON output must not contain [RESTRICTED]\noutput:\n%s", jsonOut)
+	}
+
+	plainOut := captureStdout(t, func() {
+		Secrets(secrets, []string{testSecretName}, false, true, false, false, false, false, false)
+	})
+	if strings.TrimSpace(plainOut) != testComputedValue {
+		t.Errorf("plain output = %q, want %q", strings.TrimSpace(plainOut), testComputedValue)
 	}
 }
