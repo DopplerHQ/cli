@@ -254,7 +254,7 @@ func ProjectInfo(info models.ProjectInfo, jsonFlag bool) {
 }
 
 // Secrets print secrets
-func Secrets(secrets map[string]models.ComputedSecret, secretsToPrint []string, jsonFlag bool, plain bool, raw bool, copy bool, visibility bool, valueType bool) {
+func Secrets(secrets map[string]models.ComputedSecret, secretsToPrint []string, jsonFlag bool, plain bool, raw bool, copy bool, visibility bool, valueType bool, reveal bool) {
 	if len(secretsToPrint) == 0 {
 		for name := range secrets {
 			secretsToPrint = append(secretsToPrint, name)
@@ -361,12 +361,7 @@ func Secrets(secrets map[string]models.ComputedSecret, secretsToPrint []string, 
 
 	var rows [][]string
 	for _, secret := range matchedSecrets {
-		var computedValue string
-		if secret.ComputedValue != nil {
-			computedValue = *secret.ComputedValue
-		} else {
-			computedValue = "[RESTRICTED]"
-		}
+		computedValue := tableValue(secret.ComputedValue, secret.ComputedVisibility, reveal)
 
 		row := []string{secret.Name}
 		if visibility {
@@ -377,12 +372,7 @@ func Secrets(secrets map[string]models.ComputedSecret, secretsToPrint []string, 
 		}
 		row = append(row, computedValue)
 		if raw {
-			var rawValue string
-			if secret.RawValue != nil {
-				rawValue = *secret.RawValue
-			} else {
-				rawValue = "[RESTRICTED]"
-			}
+			rawValue := tableValue(secret.RawValue, secret.RawVisibility, reveal)
 			if visibility {
 				row = append(row, secret.RawVisibility)
 			}
@@ -398,6 +388,20 @@ func Secrets(secrets map[string]models.ComputedSecret, secretsToPrint []string, 
 	}
 
 	Table(headers, rows, TableOptions())
+}
+
+// tableValue returns the text to show for a secret value in table output.
+// It fails closed: only an "unmasked" value prints as-is by default. A
+// restricted value never prints, even with reveal, because service tokens
+// receive restricted values that people must not read.
+func tableValue(value *string, visibility string, reveal bool) string {
+	if value == nil || visibility == "restricted" {
+		return "[RESTRICTED]"
+	}
+	if visibility == "unmasked" || reveal {
+		return *value
+	}
+	return "[MASKED]"
 }
 
 // SecretsNames print secrets names
