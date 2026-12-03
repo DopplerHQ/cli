@@ -167,32 +167,25 @@ func getShell(args []string) string {
 }
 
 func isDirectoryWritable(path string) bool {
-	// If directory exists, check if it's writable
-	if info, err := os.Stat(path); err == nil {
-		if !info.IsDir() {
+	info, err := os.Stat(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
 			return false
 		}
-		// Try to create a temp file to test write access
-		testFile := fmt.Sprintf("%s/.doppler_write_test", path)
-		if f, err := os.Create(testFile); err == nil {
-			f.Close()
-			os.Remove(testFile)
-			return true
-		}
+		path = filepath.Dir(path)
+		info, err = os.Stat(path)
+	}
+	if err != nil || !info.IsDir() {
 		return false
 	}
 
-	// Directory doesn't exist, check if parent is writable
-	parent := filepath.Dir(path)
-	if info, err := os.Stat(parent); err == nil && info.IsDir() {
-		testFile := fmt.Sprintf("%s/.doppler_write_test", parent)
-		if f, err := os.Create(testFile); err == nil {
-			f.Close()
-			os.Remove(testFile)
-			return true
-		}
+	f, err := os.CreateTemp(path, ".doppler_write_test-*")
+	if err != nil {
+		return false
 	}
-	return false
+	closeErr := f.Close()
+	removeErr := os.Remove(f.Name())
+	return closeErr == nil && removeErr == nil
 }
 
 func init() {
