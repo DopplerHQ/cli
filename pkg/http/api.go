@@ -239,8 +239,8 @@ func WatchSecrets(host string, verifyTLS bool, apiKey string, project string, co
 	return statusCode, respHeaders, Error{}
 }
 
-// DownloadSecrets for specified project and config
-func DownloadSecrets(host string, verifyTLS bool, apiKey string, project string, config string, format models.SecretsFormat, nameTransformer *models.SecretsNameTransformer, etag string, dynamicSecretsTTL time.Duration, secrets []string) (int, http.Header, []byte, Error) {
+// secretsDownloadURL for the v3 and v4 downloads, which take the same params
+func secretsDownloadURL(host string, uri string, project string, config string, format models.SecretsFormat, nameTransformer *models.SecretsNameTransformer, dynamicSecretsTTL time.Duration, secrets []string) (*url.URL, error) {
 	var params []queryParam
 	params = append(params, queryParam{Key: "project", Value: project})
 	params = append(params, queryParam{Key: "config", Value: config})
@@ -258,12 +258,17 @@ func DownloadSecrets(host string, verifyTLS bool, apiKey string, project string,
 		params = append(params, queryParam{Key: "name_transformer", Value: nameTransformer.Type})
 	}
 
+	return generateURL(host, uri, params)
+}
+
+// DownloadSecrets for specified project and config
+func DownloadSecrets(host string, verifyTLS bool, apiKey string, project string, config string, format models.SecretsFormat, nameTransformer *models.SecretsNameTransformer, etag string, dynamicSecretsTTL time.Duration, secrets []string) (int, http.Header, []byte, Error) {
 	headers := apiKeyHeader(apiKey)
 	if etag != "" {
 		headers["If-None-Match"] = etag
 	}
 
-	url, err := generateURL(host, "/v3/configs/config/secrets/download", params)
+	url, err := secretsDownloadURL(host, "/v3/configs/config/secrets/download", project, config, format, nameTransformer, dynamicSecretsTTL, secrets)
 	if err != nil {
 		return 0, nil, nil, Error{Err: err, Message: "Unable to generate url"}
 	}
