@@ -26,6 +26,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/template"
@@ -548,8 +549,9 @@ func downloadSecretsV4(localConfig models.ScopedOptions, fallbackOpts FallbackOp
 func secretsRequestIdentity(localConfig models.ScopedOptions, format models.SecretsFormat, nameTransformer *models.SecretsNameTransformer, dynamicSecretsTTL time.Duration, secretNames []string) string {
 	project := localConfig.EnclaveProject.Value
 	config := localConfig.EnclaveConfig.Value
+	verifyTLS := strconv.FormatBool(utils.GetBool(localConfig.VerifyTLS.Value, true))
 	// the fallback file hash leaves out the project and config unless both are set
-	parts := []string{GenerateFallbackFileHash(localConfig.Token.Value, project, config, format, nameTransformer, secretNames), project, config, dynamicSecretsTTL.String()}
+	parts := []string{GenerateFallbackFileHash(localConfig.Token.Value, project, config, format, nameTransformer, secretNames), project, config, dynamicSecretsTTL.String(), verifyTLS, localConfig.APIHost.Value}
 	return crypto.Hash(strings.Join(parts, ":"))
 }
 

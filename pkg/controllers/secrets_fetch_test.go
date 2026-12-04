@@ -316,6 +316,17 @@ func TestFetchSecretsDownloadsWhenCacheIsNotPollable(t *testing.T) {
 			assert.Contains(t, metadata, hash)
 			assert.NoError(t, utils.WriteFile(fetch.metadataPath, []byte(strings.Replace(metadata, hash, "", 1)), utils.RestrictedFilePerms()))
 		},
+		"api host differs": func(t *testing.T, fetch *secretsFetch) {
+			// the poll would send the first host's poll etag here
+			other := newStubAPI(t)
+			other.handle(pollPath, respond(http.StatusNotModified, ""))
+			other.handle(v4DownloadPath, v4Download(pollETagB, `{"SECRET":"2"}`))
+			fetch.localConfig.APIHost.Value = other.URL
+			t.Cleanup(func() { assert.Equal(t, 0, other.count(pollPath)) })
+		},
+		"tls verification differs": func(t *testing.T, fetch *secretsFetch) {
+			fetch.localConfig.VerifyTLS.Value = "false"
+		},
 		"token differs": func(t *testing.T, fetch *secretsFetch) {
 			fetch.localConfig.Token.Value = "other token"
 		},
