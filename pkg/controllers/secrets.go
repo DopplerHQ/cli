@@ -463,21 +463,7 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 
 	writeFallbackFile := fallbackOpts.Enable && !fallbackOpts.Readonly && nameTransformer == nil
 	if writeFallbackFile {
-		utils.LogDebug("Encrypting secrets")
-		encryptedResponse, err := crypto.Encrypt(fallbackOpts.Passphrase, response, "base64")
-		if err != nil {
-			utils.HandleError(err, "Unable to encrypt your secrets. No fallback file has been written.")
-		}
-
-		utils.LogDebug(fmt.Sprintf("Writing to fallback file %s", fallbackOpts.Path))
-		if err := utils.WriteFile(fallbackOpts.Path, []byte(encryptedResponse), utils.RestrictedFilePerms()); err != nil {
-			utils.Log("Unable to write to fallback file")
-			if fallbackOpts.ExitOnWriteFailure {
-				utils.HandleError(err, "", strings.Join(WriteFailureMessage(), "\n"))
-			} else {
-				utils.LogDebugError(err)
-			}
-		}
+		encryptedResponse := encryptToFallbackFile(fallbackOpts, response)
 
 		if enableCache {
 			if etag := respHeaders.Get("etag"); etag != "" {
@@ -494,6 +480,27 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 	}
 
 	return response, false
+}
+
+// encryptToFallbackFile writes the secrets to the fallback file, and returns the file's contents
+func encryptToFallbackFile(fallbackOpts FallbackOptions, response []byte) string {
+	utils.LogDebug("Encrypting secrets")
+	encryptedResponse, err := crypto.Encrypt(fallbackOpts.Passphrase, response, "base64")
+	if err != nil {
+		utils.HandleError(err, "Unable to encrypt your secrets. No fallback file has been written.")
+	}
+
+	utils.LogDebug(fmt.Sprintf("Writing to fallback file %s", fallbackOpts.Path))
+	if err := utils.WriteFile(fallbackOpts.Path, []byte(encryptedResponse), utils.RestrictedFilePerms()); err != nil {
+		utils.Log("Unable to write to fallback file")
+		if fallbackOpts.ExitOnWriteFailure {
+			utils.HandleError(err, "", strings.Join(WriteFailureMessage(), "\n"))
+		} else {
+			utils.LogDebugError(err)
+		}
+	}
+
+	return encryptedResponse
 }
 
 func Run(cmd *cobra.Command, args []string, env []string, forwardSignals bool) (*exec.Cmd, error) {
