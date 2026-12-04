@@ -255,6 +255,11 @@ const (
 	PollChanged
 )
 
+// noRedirects has a client return a redirect as the response, in place of following it
+func noRedirects(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
 // PollSecretsChange since the download that returned the specified poll etag
 func PollSecretsChange(host string, verifyTLS bool, pollETag string) (PollResult, Error) {
 	url, err := generateURL(host, "/v4/secrets/poll", nil)
@@ -270,13 +275,8 @@ func PollSecretsChange(host string, verifyTLS bool, pollETag string) (PollResult
 	req.Header.Set("If-None-Match", strconv.Quote(pollETag))
 	req.Header.Set("Cache-Control", "no-store")
 
-	client := &http.Client{
-		Timeout: pollTimeout,
-		// a redirect would send the poll etag to another origin, whose answer would then be trusted
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	// a redirect would send the poll etag to another origin, whose answer would then be trusted
+	client := &http.Client{Timeout: pollTimeout, CheckRedirect: noRedirects}
 
 	// the response has no body, and its status is the answer
 	response, err := request(req, verifyTLS, client, 1, false)
@@ -358,7 +358,11 @@ func DownloadSecretsV4(host string, verifyTLS bool, apiKey string, project strin
 		req.Header.Set(key, value)
 	}
 
-	statusCode, respHeaders, response, err := readResponse(request(req, verifyTLS, timeoutClient(), 1, false))
+	// a redirect to the same host would be sent the token, even over http, and its answer would then be cached
+	client := timeoutClient()
+	client.CheckRedirect = noRedirects
+
+	statusCode, respHeaders, response, err := readResponse(request(req, verifyTLS, client, 1, false))
 	if err != nil {
 		return nil, "", Error{Err: err, Message: "Unable to download secrets", Code: statusCode}
 	}

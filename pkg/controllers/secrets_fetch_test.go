@@ -37,6 +37,7 @@ const (
 	pollPath       = "/v4/secrets/poll"
 	v4DownloadPath = "/v4/configs/config/secrets/download"
 	v3DownloadPath = "/v3/configs/config/secrets/download"
+	redirectedPath = "/redirected"
 
 	pollETagA = "0123456789abcdef0123456789abcdef"
 	pollETagB = "fedcba9876543210fedcba9876543210"
@@ -386,6 +387,7 @@ func TestFetchSecretsV4DownloadUnusable(t *testing.T) {
 		"no content":               {v4: respond(http.StatusNoContent, "")},
 		"not modified":             {v4: respond(http.StatusNotModified, "")},
 		"server error":             {v4: respond(http.StatusServiceUnavailable, "")},
+		"redirect":                 {v4: http.RedirectHandler(redirectedPath, http.StatusFound).ServeHTTP},
 		"proxy's page":             {v4: respondAs("text/html", "<html>Sign in to continue</html>")},
 		"proxy's page, raw format": {v4: respondAs("text/html", "<html>Sign in to continue</html>"), format: models.ENV},
 		"json that isn't secrets":  {v4: respondAs("application/json", `{"error":{"message":"Sign in to continue"}}`)},
@@ -397,6 +399,8 @@ func TestFetchSecretsV4DownloadUnusable(t *testing.T) {
 			fetch := newSecretsFetch(t, stub.URL)
 			fetch.format = testCase.format
 			stub.handle(v4DownloadPath, testCase.v4)
+			// a download that followed a redirect would send the token here, as it's the same host, and cache the answer
+			stub.handle(redirectedPath, v4Download(pollETagA, `{"SECRET":"redirected"}`))
 			// nothing is written from the response that was turned down
 			var writtenBeforeV3 atomic.Bool
 			stub.handle(v3DownloadPath, func(w http.ResponseWriter, r *http.Request) {
@@ -412,6 +416,7 @@ func TestFetchSecretsV4DownloadUnusable(t *testing.T) {
 			assert.False(t, writtenBeforeV3.Load())
 			// v3 is the one that retries
 			assert.Equal(t, 1, stub.count(v4DownloadPath))
+			assert.Equal(t, 0, stub.count(redirectedPath))
 
 			cache, err := SecretsCacheFileBytes(fetch.fallbackOpts.Path, fetch.fallbackOpts.Passphrase)
 			assert.True(t, err.IsNil())
