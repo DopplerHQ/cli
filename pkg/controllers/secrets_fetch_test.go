@@ -547,10 +547,16 @@ func TestFetchSecretsDoesNotLogPollETag(t *testing.T) {
 	fetch := newSecretsFetch(t, stub.URL)
 
 	output, err := os.Create(filepath.Join(t.TempDir(), "output"))
-	assert.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	stdout, stderr, debug := os.Stdout, os.Stderr, utils.Debug
 	os.Stdout, os.Stderr, utils.Debug = output, output, true
-	defer func() { os.Stdout, os.Stderr, utils.Debug = stdout, stderr, debug }()
+	defer func() {
+		os.Stdout, os.Stderr, utils.Debug = stdout, stderr, debug
+		// windows can't remove the temp dir while the file is open
+		_ = output.Close()
+	}()
 
 	polls := []http.HandlerFunc{
 		respond(http.StatusNotModified, ""),
