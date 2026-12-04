@@ -422,6 +422,36 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 
 	// this scenario likely isn't possible, but just to be safe, disable using cache when there's no metadata file
 	enableCache = enableCache && metadataPath != ""
+	writeFallbackFile := fallbackOpts.Enable && !fallbackOpts.Readonly && nameTransformer == nil
+
+	// poll for changes to the cached secrets, and download using v4 when they have changed or aren't cached.
+	// any failure leaves the fetch to v3, and isn't remembered, so the next fetch tries v4 again
+	if enableCache {
+		requestIdentity := secretsRequestIdentity(localConfig, format, nameTransformer, dynamicSecretsTTL, secretNames)
+		pollable, cachedSecrets := pollableSecretsCache(metadataPath, fallbackOpts, requestIdentity)
+
+		// with no cached secrets to poll for, download as if they had changed
+		poll := http.PollChanged
+		if pollable.PollETag != "" {
+			var httpErr http.Error
+			poll, httpErr = http.PollSecretsChange(localConfig.APIHost.Value, utils.GetBool(localConfig.VerifyTLS.Value, true), pollable.PollETag)
+			if poll == http.PollUnavailable {
+				utils.LogDebug("Unable to poll for secrets changes, using v3")
+				utils.LogDebugError(httpErr.Unwrap())
+			}
+		}
+		if poll == http.PollCurrent {
+			utils.LogDebug("Using cached secrets from fallback file")
+			return cachedSecrets, true
+		}
+		// without a fallback file to store the poll etag with, every fetch would be a full v4 download
+		if poll == http.PollChanged && writeFallbackFile {
+			if response, ok := downloadSecretsV4(localConfig, fallbackOpts, metadataPath, requestIdentity, nameTransformer, dynamicSecretsTTL, format, secretNames); ok {
+				return response, false
+			}
+		}
+	}
+
 	etag := ""
 	if enableCache {
 		etag = getCacheFileETag(metadataPath, fallbackOpts.Path)
@@ -461,7 +491,6 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 		return cache, true
 	}
 
-	writeFallbackFile := fallbackOpts.Enable && !fallbackOpts.Readonly && nameTransformer == nil
 	if writeFallbackFile {
 		encryptedResponse := encryptToFallbackFile(fallbackOpts, response)
 
@@ -480,6 +509,62 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 	}
 
 	return response, false
+}
+
+// downloadSecretsV4 downloads the secrets using v4 and writes them to the fallback file, along with the poll etag
+// that lets the next fetch poll. It returns false when the secrets must be downloaded using v3 instead.
+func downloadSecretsV4(localConfig models.ScopedOptions, fallbackOpts FallbackOptions, metadataPath string, requestIdentity string, nameTransformer *models.SecretsNameTransformer, dynamicSecretsTTL time.Duration, format models.SecretsFormat, secretNames []string) ([]byte, bool) {
+	response, pollETag, httpErr := http.DownloadSecretsV4(localConfig.APIHost.Value, utils.GetBool(localConfig.VerifyTLS.Value, true), localConfig.Token.Value, localConfig.EnclaveProject.Value, localConfig.EnclaveConfig.Value, format, nameTransformer, dynamicSecretsTTL, secretNames)
+	if !httpErr.IsNil() {
+		utils.LogDebug("Unable to download secrets using v4, using v3")
+		utils.LogDebugError(httpErr.Unwrap())
+		return nil, false
+	}
+
+	encryptedResponse := encryptToFallbackFile(fallbackOpts, response)
+	if pollETag == "" {
+		utils.LogDebug("API response does not contain poll ETag")
+		return response, true
+	}
+
+	metadata := models.SecretsFileMetadata{Hash: crypto.Hash(encryptedResponse), PollETag: pollETag, RequestIdentity: requestIdentity}
+	if err := WriteMetadataFile(metadataPath, metadata); !err.IsNil() {
+		utils.LogDebugError(err.Unwrap())
+		utils.LogDebug(err.Message)
+	}
+
+	return response, true
+}
+
+// secretsRequestIdentity identifies what a secrets download asks for, as the secrets cached for one request can't answer another
+func secretsRequestIdentity(localConfig models.ScopedOptions, format models.SecretsFormat, nameTransformer *models.SecretsNameTransformer, dynamicSecretsTTL time.Duration, secretNames []string) string {
+	project := localConfig.EnclaveProject.Value
+	config := localConfig.EnclaveConfig.Value
+	// the fallback file hash leaves out the project and config unless both are set
+	parts := []string{GenerateFallbackFileHash(localConfig.Token.Value, project, config, format, nameTransformer, secretNames), project, config, dynamicSecretsTTL.String()}
+	return crypto.Hash(strings.Join(parts, ":"))
+}
+
+// pollableSecretsCache returns the metadata of the fallback file, which has the poll etag, along with the secrets in it.
+// A poll can only stand in for a download whose secrets we still have, so both are empty unless the fallback file
+// holds what this same request last downloaded, and it decrypts.
+func pollableSecretsCache(metadataPath string, fallbackOpts FallbackOptions, requestIdentity string) (models.SecretsFileMetadata, []byte) {
+	metadata, Err := MetadataFile(metadataPath)
+	if !Err.IsNil() || metadata.PollETag == "" || metadata.RequestIdentity != requestIdentity {
+		return models.SecretsFileMetadata{}, nil
+	}
+
+	cacheFileBytes, err := ioutil.ReadFile(fallbackOpts.Path) // #nosec G304
+	if err != nil || crypto.Hash(string(cacheFileBytes)) != metadata.Hash {
+		return models.SecretsFileMetadata{}, nil
+	}
+
+	cache, err := crypto.Decrypt(fallbackOpts.Passphrase, cacheFileBytes)
+	if err != nil {
+		return models.SecretsFileMetadata{}, nil
+	}
+
+	return metadata, []byte(cache)
 }
 
 // encryptToFallbackFile writes the secrets to the fallback file, and returns the file's contents
