@@ -265,6 +265,33 @@ func TestFetchSecretsPollUnavailable(t *testing.T) {
 	}
 }
 
+func TestFetchSecretsPollOutage(t *testing.T) {
+	stub := newStubAPI(t)
+	stub.handle(v4DownloadPath, v4Download(pollETagA, `{"SECRET":"1"}`))
+	fetch := newSecretsFetch(t, stub.URL)
+	fetch.run()
+
+	// v3 returns the secrets that are cached, which the poll etag is still for
+	stub.handle(pollPath, respond(http.StatusServiceUnavailable, ""))
+	stub.handle(v3DownloadPath, v3Download("v3-etag", `{"SECRET":"1"}`))
+	for i := 0; i < 3; i++ {
+		secrets, _ := fetch.run()
+		assert.Equal(t, `{"SECRET":"1"}`, secrets)
+	}
+	// one download, after which v3 is asked whether the secrets have changed
+	assert.Equal(t, []string{"", "v3-etag", "v3-etag"}, stub.ifNoneMatch(v3DownloadPath))
+	assert.Equal(t, 3, stub.count(pollPath))
+	assert.Equal(t, 1, stub.count(v4DownloadPath))
+
+	stub.handle(pollPath, respond(http.StatusNotModified, ""))
+	secrets, fromCache := fetch.run()
+	assert.Equal(t, `{"SECRET":"1"}`, secrets)
+	assert.True(t, fromCache)
+	assert.Equal(t, 4, stub.count(pollPath))
+	assert.Equal(t, 3, stub.count(v3DownloadPath))
+	assert.Equal(t, 1, stub.count(v4DownloadPath))
+}
+
 func TestFetchSecretsDownloadsWhenCacheIsNotPollable(t *testing.T) {
 	testCases := map[string]func(t *testing.T, fetch *secretsFetch){
 		"fallback file is missing": func(t *testing.T, fetch *secretsFetch) {

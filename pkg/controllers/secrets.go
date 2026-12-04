@@ -16,6 +16,7 @@ limitations under the License.
 package controllers
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -426,9 +427,11 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 
 	// poll for changes to the cached secrets, and download using v4 when they have changed or aren't cached.
 	// any failure leaves the fetch to v3, and isn't remembered, so the next fetch tries v4 again
+	var pollable models.SecretsFileMetadata
+	var cachedSecrets []byte
 	if enableCache {
 		requestIdentity := secretsRequestIdentity(localConfig, format, nameTransformer, dynamicSecretsTTL, secretNames)
-		pollable, cachedSecrets := pollableSecretsCache(metadataPath, fallbackOpts, requestIdentity)
+		pollable, cachedSecrets = pollableSecretsCache(metadataPath, fallbackOpts, requestIdentity)
 
 		// with no cached secrets to poll for, download as if they had changed
 		poll := http.PollChanged
@@ -497,6 +500,11 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 		if enableCache {
 			if etag := respHeaders.Get("etag"); etag != "" {
 				metadata := models.SecretsFileMetadata{ETag: etag, Hash: crypto.Hash(encryptedResponse)}
+				// when v3 returned the secrets that the poll etag is for, it can still tell whether they've changed
+				if bytes.Equal(response, cachedSecrets) {
+					metadata.PollETag = pollable.PollETag
+					metadata.RequestIdentity = pollable.RequestIdentity
+				}
 
 				if err := WriteMetadataFile(metadataPath, metadata); !err.IsNil() {
 					utils.LogDebugError(err.Unwrap())
