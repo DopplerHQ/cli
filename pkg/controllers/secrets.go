@@ -481,9 +481,9 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 
 		if enableCache {
 			if etag := respHeaders.Get("etag"); etag != "" {
-				hash := crypto.Hash(encryptedResponse)
+				metadata := models.SecretsFileMetadata{ETag: etag, Hash: crypto.Hash(encryptedResponse)}
 
-				if err := WriteMetadataFile(metadataPath, etag, hash); !err.IsNil() {
+				if err := WriteMetadataFile(metadataPath, metadata); !err.IsNil() {
 					utils.LogDebugError(err.Unwrap())
 					utils.LogDebug(err.Message)
 				}
