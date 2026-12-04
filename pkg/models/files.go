@@ -20,7 +20,7 @@ type SecretsFileMetadata struct {
 	Version string `json:"version,omitempty" yaml:"version,omitempty"`
 	ETag    string `json:"etag,omitempty" yaml:"etag,omitempty"`
 	Hash    string `json:"hash,omitempty" yaml:"hash,omitempty"`
-	// a v4 download stores these in place of the ETag
+	// a v4 download stores these for the next fetch to poll with
 	PollETag        string `json:"poll_etag,omitempty" yaml:"poll_etag,omitempty"`
 	RequestIdentity string `json:"request_identity,omitempty" yaml:"request_identity,omitempty"`
 }
