@@ -389,19 +389,31 @@ func TestFetchSecretsV4DownloadWithoutPollETag(t *testing.T) {
 	assert.Equal(t, 0, stub.count(pollPath))
 }
 
+func TestFetchSecretsV4DownloadOfNoSecrets(t *testing.T) {
+	stub := newStubAPI(t)
+	stub.handle(v4DownloadPath, v4Download(pollETagA, `{}`))
+	stub.handle(v3DownloadPath, v3Download("v3-etag", `{"SECRET":"1"}`))
+	fetch := newSecretsFetch(t, stub.URL)
+
+	secrets, _ := fetch.run()
+	assert.Equal(t, `{}`, secrets)
+	assert.Equal(t, 0, stub.count(v3DownloadPath))
+}
+
 func TestFetchSecretsV4DownloadUnusable(t *testing.T) {
 	testCases := map[string]struct {
 		v4     http.HandlerFunc
 		format models.SecretsFormat
 	}{
-		"no v4":                    {v4: http.NotFound},
-		"no content":               {v4: respond(http.StatusNoContent, "")},
-		"not modified":             {v4: respond(http.StatusNotModified, "")},
-		"server error":             {v4: respond(http.StatusServiceUnavailable, "")},
-		"redirect":                 {v4: http.RedirectHandler(redirectedPath, http.StatusFound).ServeHTTP},
-		"proxy's page":             {v4: respondAs("text/html", "<html>Sign in to continue</html>")},
-		"proxy's page, raw format": {v4: respondAs("text/html", "<html>Sign in to continue</html>"), format: models.ENV},
-		"json that isn't secrets":  {v4: respondAs("application/json", `{"error":{"message":"Sign in to continue"}}`)},
+		"no v4":                     {v4: http.NotFound},
+		"no content":                {v4: respond(http.StatusNoContent, "")},
+		"not modified":              {v4: respond(http.StatusNotModified, "")},
+		"server error":              {v4: respond(http.StatusServiceUnavailable, "")},
+		"redirect":                  {v4: http.RedirectHandler(redirectedPath, http.StatusFound).ServeHTTP},
+		"proxy's page":              {v4: respondAs("text/html", "<html>Sign in to continue</html>")},
+		"proxy's page, raw format":  {v4: respondAs("text/html", "<html>Sign in to continue</html>"), format: models.ENV},
+		"json that isn't secrets":   {v4: respondAs("application/json", `{"error":{"message":"Sign in to continue"}}`)},
+		"json that isn't an object": {v4: respondAs("application/json", "null")},
 	}
 
 	for name, testCase := range testCases {

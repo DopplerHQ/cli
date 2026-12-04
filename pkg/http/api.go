@@ -372,7 +372,9 @@ func DownloadSecretsV4(host string, verifyTLS bool, apiKey string, project strin
 	mediaType, _, _ := mime.ParseMediaType(respHeaders.Get("Content-Type"))
 	isDownload := statusCode == http.StatusOK && (mediaType == "application/json" || mediaType == "text/plain")
 	if isDownload && format == models.JSON {
-		isDownload = json.Unmarshal(response, &map[string]string{}) == nil
+		// null parses too, and leaves no object
+		var secrets map[string]string
+		isDownload = json.Unmarshal(response, &secrets) == nil && secrets != nil
 	}
 	if !isDownload {
 		return nil, "", Error{Err: errors.New("Response is not a secrets download"), Message: "Unable to download secrets", Code: statusCode}
