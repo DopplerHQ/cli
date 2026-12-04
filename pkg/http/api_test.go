@@ -43,6 +43,9 @@ func TestPollSecretsChangeTimeout(t *testing.T) {
 	}{
 		"poll timeout":            {pollTimeout: 50 * time.Millisecond, timeoutDuration: time.Minute},
 		"shorter request timeout": {pollTimeout: time.Minute, timeoutDuration: 50 * time.Millisecond},
+		// a zero or negative client timeout means no timeout at all
+		"zero request timeout":     {pollTimeout: 50 * time.Millisecond, timeoutDuration: 0},
+		"negative request timeout": {pollTimeout: 50 * time.Millisecond, timeoutDuration: -time.Second},
 	}
 
 	for name, testCase := range testCases {
