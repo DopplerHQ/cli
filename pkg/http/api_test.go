@@ -35,10 +35,23 @@ func TestPollSecretsChangeTimeout(t *testing.T) {
 	}))
 	defer server.Close()
 
-	defer func(timeout time.Duration) { pollTimeout = timeout }(pollTimeout)
-	pollTimeout = 50 * time.Millisecond
+	defer func(poll time.Duration, request time.Duration) { pollTimeout, TimeoutDuration = poll, request }(pollTimeout, TimeoutDuration)
 
-	result, err := PollSecretsChange(server.URL, true, "0123456789abcdef0123456789abcdef")
-	assert.Equal(t, PollUnavailable, result)
-	assert.False(t, err.IsNil())
+	testCases := map[string]struct {
+		pollTimeout     time.Duration
+		timeoutDuration time.Duration
+	}{
+		"poll timeout":            {pollTimeout: 50 * time.Millisecond, timeoutDuration: time.Minute},
+		"shorter request timeout": {pollTimeout: time.Minute, timeoutDuration: 50 * time.Millisecond},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			pollTimeout, TimeoutDuration = testCase.pollTimeout, testCase.timeoutDuration
+
+			result, err := PollSecretsChange(server.URL, true, "0123456789abcdef0123456789abcdef")
+			assert.Equal(t, PollUnavailable, result)
+			assert.False(t, err.IsNil())
+		})
+	}
 }

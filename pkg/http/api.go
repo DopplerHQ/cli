@@ -277,6 +277,10 @@ func PollSecretsChange(host string, verifyTLS bool, pollETag string) (PollResult
 
 	// a redirect would send the poll etag to another origin, whose answer would then be trusted
 	client := &http.Client{Timeout: pollTimeout, CheckRedirect: noRedirects}
+	// a poll shouldn't take longer than other requests are allowed to
+	if UseTimeout && TimeoutDuration < pollTimeout {
+		client.Timeout = TimeoutDuration
+	}
 
 	// the response has no body, and its status is the answer
 	response, err := request(req, verifyTLS, client, 1, false)
