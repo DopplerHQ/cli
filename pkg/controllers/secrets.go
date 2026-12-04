@@ -456,8 +456,9 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 		}
 	}
 
-	etag := ""
-	if enableCache {
+	// a pollable cache has been read already, along with the v3 etag that was stored with it
+	etag := pollable.ETag
+	if enableCache && pollable.PollETag == "" {
 		etag = getCacheFileETag(metadataPath, fallbackOpts.Path)
 	}
 
@@ -483,6 +484,10 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 
 	if enableCache && statusCode == 304 {
 		utils.LogDebug("Using cached secrets from fallback file")
+		if pollable.PollETag != "" {
+			return cachedSecrets, true
+		}
+
 		cache, err := SecretsCacheFileBytes(fallbackOpts.Path, fallbackOpts.Passphrase)
 		if !err.IsNil() {
 			utils.LogDebugError(err.Unwrap())
