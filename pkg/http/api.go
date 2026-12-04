@@ -206,6 +206,10 @@ func RevokeIdentityAuthToken(host string, verifyTLS bool, token string) Error {
 	return Error{}
 }
 
+// The watch endpoint usually sends keepalives every 30 seconds. Allow several
+// missed keepalives before asking the existing reconnect loop to reopen it.
+const watchStreamIdleTimeout = 2 * time.Minute
+
 // WatchSecrets for any changes
 func WatchSecrets(host string, verifyTLS bool, apiKey string, project string, config string, handler func([]byte)) (int, http.Header, Error) {
 	var params []queryParam
@@ -231,7 +235,7 @@ func WatchSecrets(host string, verifyTLS bool, apiKey string, project string, co
 		req.Header.Set(key, value)
 	}
 
-	statusCode, respHeaders, err := performSSERequest(req, verifyTLS, handler)
+	statusCode, respHeaders, err := performSSERequest(req, verifyTLS, handler, watchStreamIdleTimeout)
 	if err != nil {
 		return statusCode, respHeaders, Error{Err: err, Message: "Unable to perform request", Code: statusCode}
 	}

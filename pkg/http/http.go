@@ -290,9 +290,14 @@ func request(req *http.Request, verifyTLS bool, allowTimeout bool, allowRetry bo
 	return response, err
 }
 
-func performSSERequest(req *http.Request, verifyTLS bool, handler func([]byte)) (int, http.Header, error) {
+var errSSEWatchIdle = errors.New("secrets watch stream was idle for too long")
+
+func performSSERequest(req *http.Request, verifyTLS bool, handler func([]byte), idleTimeout time.Duration) (int, http.Header, error) {
+	ctx, cancel := context.WithCancelCause(req.Context())
+	defer cancel(nil)
+
 	// nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable
-	response, requestErr := request(req, verifyTLS, false, false)
+	response, requestErr := request(req.WithContext(ctx), verifyTLS, false, false)
 	if requestErr != nil {
 		statusCode := 0
 		if response != nil {
@@ -314,7 +319,9 @@ func performSSERequest(req *http.Request, verifyTLS bool, handler func([]byte)) 
 	for {
 		s := 1024
 		data := make([]byte, s)
+		idleTimer := time.AfterFunc(idleTimeout, func() { cancel(errSSEWatchIdle) })
 		n, err := response.Body.Read(data)
+		idleTimer.Stop()
 		// this shouldn't occur, but log anyway to aid with debugging
 		if n == s {
 			utils.LogDebug(fmt.Sprintf("Response reached max buffer size of %d bytes", s))
@@ -325,6 +332,9 @@ func performSSERequest(req *http.Request, verifyTLS bool, handler func([]byte)) 
 			go handler(data[:n])
 		}
 		if err != nil {
+			if errors.Is(context.Cause(ctx), errSSEWatchIdle) {
+				return response.StatusCode, headers, errSSEWatchIdle
+			}
 			return response.StatusCode, headers, err
 		}
 	}
