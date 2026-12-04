@@ -17,7 +17,9 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,6 +27,7 @@ import (
 	"time"
 
 	"github.com/DopplerHQ/cli/pkg/models"
+	"github.com/DopplerHQ/cli/pkg/utils"
 	"github.com/DopplerHQ/cli/pkg/version"
 )
 
@@ -239,6 +242,63 @@ func WatchSecrets(host string, verifyTLS bool, apiKey string, project string, co
 	return statusCode, respHeaders, Error{}
 }
 
+// pollTimeout is short so that a poll that hangs can't stall fetching secrets
+var pollTimeout = 2 * time.Second
+
+// PollResult whether secrets have changed
+type PollResult int
+
+const (
+	// PollUnavailable the poll failed, which says nothing about the secrets
+	PollUnavailable PollResult = iota
+	PollCurrent
+	PollChanged
+)
+
+// PollSecretsChange since the download that returned the specified poll etag
+func PollSecretsChange(host string, verifyTLS bool, pollETag string) (PollResult, Error) {
+	url, err := generateURL(host, "/v4/secrets/poll", nil)
+	if err != nil {
+		return PollUnavailable, Error{Err: err, Message: "Unable to generate url"}
+	}
+
+	req, err := http.NewRequest("GET", url.String(), nil)
+	if err != nil {
+		return PollUnavailable, Error{Err: err, Message: "Unable to submit request"}
+	}
+
+	req.Header.Set("If-None-Match", strconv.Quote(pollETag))
+	req.Header.Set("Cache-Control", "no-store")
+
+	client := &http.Client{
+		Timeout: pollTimeout,
+		// a redirect would send the poll etag to another origin, whose answer would then be trusted
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	// the response has no body, and its status is the answer
+	response, err := request(req, verifyTLS, client, 1, false)
+	if response == nil {
+		return PollUnavailable, Error{Err: err, Message: "Unable to poll for secrets changes"}
+	}
+	defer func() {
+		if closeErr := response.Body.Close(); closeErr != nil {
+			utils.LogDebug(closeErr.Error())
+		}
+	}()
+
+	switch response.StatusCode {
+	case http.StatusNotModified:
+		return PollCurrent, Error{}
+	case http.StatusOK:
+		return PollChanged, Error{}
+	}
+
+	return PollUnavailable, Error{Err: fmt.Errorf("Request failed with HTTP %d", response.StatusCode), Message: "Unable to poll for secrets changes", Code: response.StatusCode}
+}
+
 // secretsDownloadURL for the v3 and v4 downloads, which take the same params
 func secretsDownloadURL(host string, uri string, project string, config string, format models.SecretsFormat, nameTransformer *models.SecretsNameTransformer, dynamicSecretsTTL time.Duration, secrets []string) (*url.URL, error) {
 	var params []queryParam
@@ -279,6 +339,43 @@ func DownloadSecrets(host string, verifyTLS bool, apiKey string, project string,
 	}
 
 	return statusCode, respHeaders, response, Error{}
+}
+
+// DownloadSecretsV4 for specified project and config, along with the poll etag to pass to PollSecretsChange, if any.
+// A failure is recovered from with DownloadSecrets, which does the retrying, so a single attempt is made
+func DownloadSecretsV4(host string, verifyTLS bool, apiKey string, project string, config string, format models.SecretsFormat, nameTransformer *models.SecretsNameTransformer, dynamicSecretsTTL time.Duration, secrets []string) ([]byte, string, Error) {
+	url, err := secretsDownloadURL(host, "/v4/configs/config/secrets/download", project, config, format, nameTransformer, dynamicSecretsTTL, secrets)
+	if err != nil {
+		return nil, "", Error{Err: err, Message: "Unable to generate url"}
+	}
+
+	req, err := http.NewRequest("GET", url.String(), nil)
+	if err != nil {
+		return nil, "", Error{Err: err, Message: "Unable to submit request"}
+	}
+
+	for key, value := range apiKeyHeader(apiKey) {
+		req.Header.Set(key, value)
+	}
+
+	statusCode, respHeaders, response, err := readResponse(request(req, verifyTLS, timeoutClient(), 1, false))
+	if err != nil {
+		return nil, "", Error{Err: err, Message: "Unable to download secrets", Code: statusCode}
+	}
+
+	// a 200 can come from something other than the API (a proxy's login page, say), and any other status
+	// (a 204 or a 304, say) has no secrets. the API sends its formats as json or as plain text
+	mediaType, _, _ := mime.ParseMediaType(respHeaders.Get("Content-Type"))
+	isDownload := statusCode == http.StatusOK && (mediaType == "application/json" || mediaType == "text/plain")
+	if isDownload && format == models.JSON {
+		isDownload = json.Unmarshal(response, &map[string]string{}) == nil
+	}
+	if !isDownload {
+		return nil, "", Error{Err: errors.New("Response is not a secrets download"), Message: "Unable to download secrets", Code: statusCode}
+	}
+
+	// there's no poll etag when the secrets include dynamic secrets, or when the API was unable to store one
+	return response, respHeaders.Get("X-Poll-ETag"), Error{}
 }
 
 // GetSecrets for specified project and config
