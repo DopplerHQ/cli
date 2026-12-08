@@ -309,11 +309,17 @@ func readMetadata(t *testing.T, path string) models.SecretsFileMetadata {
 	return metadata
 }
 
-func setPollHold(t *testing.T, path string, holdSince time.Time, holdUntil time.Time) {
+func setPollHold(t *testing.T, path string, holdLimit time.Time, holdUntil time.Time) {
 	metadata := readMetadata(t, path)
-	metadata.PollHoldSince, metadata.PollHoldUntil = holdSince.Unix(), holdUntil.Unix()
+	metadata.PollHoldLimit, metadata.PollHoldUntil = holdLimit.Unix(), holdUntil.Unix()
 	err := WriteMetadataFile(path, metadata)
 	assert.True(t, err.IsNil())
+}
+
+// assertNewPollHoldStreak checks that a streak of holds began between the times, with a limit of MaxPollHold give or take the jitter
+func assertNewPollHoldStreak(t *testing.T, metadata models.SecretsFileMetadata, before time.Time, after time.Time) {
+	assert.GreaterOrEqual(t, metadata.PollHoldLimit, before.Add(clihttp.MaxPollHold-pollHoldJitter).Unix())
+	assert.LessOrEqual(t, metadata.PollHoldLimit, after.Add(clihttp.MaxPollHold+pollHoldJitter).Unix())
 }
 
 func TestFetchSecretsPollHold(t *testing.T) {
@@ -327,9 +333,9 @@ func TestFetchSecretsPollHold(t *testing.T) {
 			stub.handle(pollPath, respondHold(statusCode, "60"))
 			stub.handle(v4DownloadPath, v4Download(pollETagB, `{"SECRET":"2"}`))
 			stub.handle(v3DownloadPath, v3Download("v3-etag", `{"SECRET":"2"}`))
-			before := time.Now().Unix()
+			before := time.Now()
 			secrets, fromCache := fetch.run()
-			after := time.Now().Unix()
+			after := time.Now()
 			assert.Equal(t, `{"SECRET":"1"}`, secrets)
 			assert.True(t, fromCache)
 			assert.Equal(t, 1, stub.count(pollPath))
@@ -338,9 +344,9 @@ func TestFetchSecretsPollHold(t *testing.T) {
 
 			metadata := readMetadata(t, fetch.metadataPath)
 			assert.Equal(t, pollETagA, metadata.PollETag)
-			assert.GreaterOrEqual(t, metadata.PollHoldSince, before)
-			assert.LessOrEqual(t, metadata.PollHoldSince, after)
-			assert.Equal(t, metadata.PollHoldSince+60, metadata.PollHoldUntil)
+			assertNewPollHoldStreak(t, metadata, before, after)
+			assert.GreaterOrEqual(t, metadata.PollHoldUntil, before.Add(time.Minute).Unix())
+			assert.LessOrEqual(t, metadata.PollHoldUntil, after.Add(time.Minute+time.Second).Unix())
 
 			// until the hold is over, the poll service isn't asked again
 			stub.handle(pollPath, respond(http.StatusOK, ""))
@@ -354,44 +360,73 @@ func TestFetchSecretsPollHold(t *testing.T) {
 	}
 }
 
+func TestFetchSecretsPollHoldTimedFromAnswer(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(time.Unix(2000000000, int64(400*time.Millisecond)).UnixNano())
+	defer func(now func() time.Time) { timeNow = now }(timeNow)
+	timeNow = func() time.Time { return time.Unix(0, clock.Load()) }
+
+	stub := newStubAPI(t)
+	stub.handle(v4DownloadPath, v4Download(pollETagA, `{"SECRET":"1"}`))
+	fetch := newSecretsFetch(t, stub.URL)
+	fetch.run()
+
+	// the poll takes 3 seconds to answer
+	stub.handle(pollPath, func(w http.ResponseWriter, r *http.Request) {
+		clock.Add(int64(3 * time.Second))
+		respondHold(http.StatusServiceUnavailable, "1")(w, r)
+	})
+	_, fromCache := fetch.run()
+	assert.True(t, fromCache)
+	// a second from 2000000003.4, rounded up
+	assert.Equal(t, int64(2000000005), readMetadata(t, fetch.metadataPath).PollHoldUntil)
+}
+
 func TestFetchSecretsPollHoldStreak(t *testing.T) {
 	stub := newStubAPI(t)
 	stub.handle(v4DownloadPath, v4Download(pollETagA, `{"SECRET":"1"}`))
 	fetch := newSecretsFetch(t, stub.URL)
 	fetch.run()
 
-	// a hold can't run past the end of the streak it continues
+	// a hold can't run past the limit of the streak it continues
 	stub.handle(pollPath, respondHold(http.StatusServiceUnavailable, "300"))
-	holdSince := time.Now().Add(-14 * time.Minute)
-	setPollHold(t, fetch.metadataPath, holdSince, time.Now().Add(-time.Second))
+	holdLimit := time.Now().Add(2 * time.Minute)
+	setPollHold(t, fetch.metadataPath, holdLimit, time.Now().Add(-time.Second))
 	_, fromCache := fetch.run()
 	assert.True(t, fromCache)
 	metadata := readMetadata(t, fetch.metadataPath)
-	assert.Equal(t, holdSince.Unix(), metadata.PollHoldSince)
-	assert.Equal(t, holdSince.Add(clihttp.MaxPollHold).Unix(), metadata.PollHoldUntil)
+	assert.Equal(t, holdLimit.Unix(), metadata.PollHoldLimit)
+	assert.Equal(t, holdLimit.Unix(), metadata.PollHoldUntil)
 
-	// once the streak has lasted for MaxPollHold, the secrets are downloaded using v3
+	// a limit further ahead than a streak can last is from a clock that went back, and a new streak begins
+	setPollHold(t, fetch.metadataPath, time.Now().Add(time.Hour), time.Now().Add(-time.Second))
+	before := time.Now()
+	_, fromCache = fetch.run()
+	assert.True(t, fromCache)
+	assertNewPollHoldStreak(t, readMetadata(t, fetch.metadataPath), before, time.Now())
+
+	// once the streak has reached its limit, the secrets are downloaded using v3
 	stub.handle(v3DownloadPath, v3Download("v3-etag", `{"SECRET":"1"}`))
-	setPollHold(t, fetch.metadataPath, time.Now().Add(-clihttp.MaxPollHold), time.Now().Add(-time.Second))
+	setPollHold(t, fetch.metadataPath, time.Now(), time.Now().Add(-time.Second))
 	secrets, fromCache := fetch.run()
 	assert.Equal(t, `{"SECRET":"1"}`, secrets)
 	assert.False(t, fromCache)
-	assert.Equal(t, 2, stub.count(pollPath))
+	assert.Equal(t, 3, stub.count(pollPath))
 	assert.Equal(t, 1, stub.count(v3DownloadPath))
 	assert.Equal(t, 1, stub.count(v4DownloadPath))
 	// v3 returned the secrets that the poll etag is for, which is kept, without the streak
 	metadata = readMetadata(t, fetch.metadataPath)
 	assert.Equal(t, pollETagA, metadata.PollETag)
-	assert.Zero(t, metadata.PollHoldSince)
+	assert.Zero(t, metadata.PollHoldLimit)
 	assert.Zero(t, metadata.PollHoldUntil)
 
 	// the next hold begins a new streak
-	before := time.Now().Unix()
+	before = time.Now()
 	_, fromCache = fetch.run()
 	assert.True(t, fromCache)
-	assert.Equal(t, 3, stub.count(pollPath))
+	assert.Equal(t, 4, stub.count(pollPath))
 	assert.Equal(t, 1, stub.count(v3DownloadPath))
-	assert.GreaterOrEqual(t, readMetadata(t, fetch.metadataPath).PollHoldSince, before)
+	assertNewPollHoldStreak(t, readMetadata(t, fetch.metadataPath), before, time.Now())
 }
 
 func TestFetchSecretsPollEndsHold(t *testing.T) {
@@ -412,12 +447,12 @@ func TestFetchSecretsPollEndsHold(t *testing.T) {
 			stub.handle(pollPath, poll)
 			stub.handle(v4DownloadPath, http.NotFound)
 			stub.handle(v3DownloadPath, respond(http.StatusNotModified, ""))
-			setPollHold(t, fetch.metadataPath, time.Now().Add(-5*time.Minute), time.Now().Add(-time.Second))
+			setPollHold(t, fetch.metadataPath, time.Now().Add(5*time.Minute), time.Now().Add(-time.Second))
 			fetch.run()
 			assert.Equal(t, 1, stub.count(pollPath))
 			metadata := readMetadata(t, fetch.metadataPath)
 			assert.Equal(t, pollETagA, metadata.PollETag)
-			assert.Zero(t, metadata.PollHoldSince)
+			assert.Zero(t, metadata.PollHoldLimit)
 			assert.Zero(t, metadata.PollHoldUntil)
 		})
 	}
@@ -492,8 +527,13 @@ func TestFetchSecretsPollHoldTooFarAhead(t *testing.T) {
 	fetch := newSecretsFetch(t, stub.URL)
 	fetch.run()
 
-	// as when the clock has gone back since the hold was written
-	setPollHold(t, fetch.metadataPath, time.Now(), time.Now().Add(time.Hour))
+	// a hold can be saved for as long as the streak's limit, which is up to MaxPollHold and the jitter ahead
+	setPollHold(t, fetch.metadataPath, time.Now().Add(19*time.Minute), time.Now().Add(19*time.Minute))
+	fetch.run()
+	assert.Equal(t, 0, stub.count(pollPath))
+
+	// any further ahead is from a clock that went back since the hold was saved
+	setPollHold(t, fetch.metadataPath, time.Now().Add(21*time.Minute), time.Now().Add(21*time.Minute))
 	_, fromCache := fetch.run()
 	assert.True(t, fromCache)
 	assert.Equal(t, 1, stub.count(pollPath))

@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io/fs"
 	"io/ioutil"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -439,10 +440,7 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 		// with no cached secrets to poll for, download as if they had changed
 		poll := http.PollChanged
 		if pollable.PollETag != "" {
-			now := time.Now()
-			// a clock that went back could otherwise hold for longer than a hold can last
-			holdUntil := time.Unix(pollable.PollHoldUntil, 0)
-			if allowPollHold && writeFallbackFile && now.Before(holdUntil) && holdUntil.Sub(now) <= http.MaxPollHold {
+			if allowPollHold && writeFallbackFile && pollHoldAhead(pollable.PollHoldUntil, timeNow()) {
 				utils.LogDebug("Holding cached secrets from fallback file until the next poll")
 				return cachedSecrets, true
 			}
@@ -455,11 +453,11 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 				utils.LogDebugError(httpErr.Unwrap())
 			}
 			// a hold is remembered in the metadata file, so a read-only fallback can't hold, as its hold could never end
-			if poll == http.PollHold && allowPollHold && writeFallbackFile && holdSecrets(metadataPath, pollable, now, retryAfter) {
+			if poll == http.PollHold && allowPollHold && writeFallbackFile && holdSecrets(metadataPath, pollable, retryAfter) {
 				return cachedSecrets, true
 			}
 			// any other answer ends the streak of holds, whatever the download that follows does
-			if poll != http.PollHold && writeFallbackFile && (pollable.PollHoldSince != 0 || pollable.PollHoldUntil != 0) {
+			if poll != http.PollHold && writeFallbackFile && (pollable.PollHoldLimit != 0 || pollable.PollHoldUntil != 0) {
 				writePollHold(metadataPath, pollable, 0, 0)
 			}
 		}
@@ -569,32 +567,46 @@ func downloadSecretsV4(localConfig models.ScopedOptions, fallbackOpts FallbackOp
 	return response, true
 }
 
-// holdSecrets records a hold, and returns whether the cached secrets can be held. once a streak of holds has lasted
-// for MaxPollHold, the streak is ended so the secrets are downloaded using v3, and the next hold begins a new streak
-func holdSecrets(metadataPath string, metadata models.SecretsFileMetadata, now time.Time, retryAfter time.Duration) bool {
-	holdSince := now
-	if metadata.PollHoldSince != 0 {
-		holdSince = time.Unix(metadata.PollHoldSince, 0)
+// timeNow is replaced by tests
+var timeNow = time.Now
+
+// pollHoldJitter spreads out the ends of the streaks of holds that began together, so the clients don't all return to v3 at once
+const pollHoldJitter = 5 * time.Minute
+
+// pollHoldAhead returns whether a saved time is still to come. one further ahead than a streak of holds can last is
+// from a clock that went back, and isn't honored
+func pollHoldAhead(unix int64, now time.Time) bool {
+	at := time.Unix(unix, 0)
+	return now.Before(at) && at.Sub(now) <= http.MaxPollHold+pollHoldJitter
+}
+
+// holdSecrets records a hold, and returns whether the cached secrets can be held. a hold that arrives once the streak
+// has reached its limit ends the streak, so the secrets are downloaded using v3, and the next hold begins a new streak
+func holdSecrets(metadataPath string, metadata models.SecretsFileMetadata, retryAfter time.Duration) bool {
+	// timed from the answer, as a slow poll would otherwise shorten the hold
+	now := timeNow()
+	limit := time.Unix(metadata.PollHoldLimit, 0)
+	if metadata.PollHoldLimit == 0 || limit.Sub(now) > http.MaxPollHold+pollHoldJitter {
+		jitter := time.Duration(rand.Int64N(int64(2*pollHoldJitter)+1)) - pollHoldJitter // #nosec G404
+		limit = now.Add(http.MaxPollHold + jitter)
 	}
 
-	if now.Sub(holdSince) >= http.MaxPollHold {
+	if !now.Before(limit) {
 		utils.LogDebug("Cached secrets have been held for too long, using v3")
 		writePollHold(metadataPath, metadata, 0, 0)
 		return false
 	}
 
-	holdUntil := now.Add(retryAfter)
-	if streakEnd := holdSince.Add(http.MaxPollHold); holdUntil.After(streakEnd) {
-		holdUntil = streakEnd
-	}
+	// rounded up, so the hold doesn't end early
+	holdUntil := now.Add(retryAfter + time.Second - 1).Unix()
 	utils.LogDebug(fmt.Sprintf("Poll service asked to hold for %s, using cached secrets from fallback file", retryAfter))
-	writePollHold(metadataPath, metadata, holdSince.Unix(), holdUntil.Unix())
+	writePollHold(metadataPath, metadata, limit.Unix(), min(holdUntil, limit.Unix()))
 	return true
 }
 
-// writePollHold writes the metadata file with the specified hold streak, which zero clears
-func writePollHold(metadataPath string, metadata models.SecretsFileMetadata, holdSince int64, holdUntil int64) {
-	metadata.PollHoldSince, metadata.PollHoldUntil = holdSince, holdUntil
+// writePollHold writes the metadata file with the specified streak of holds, which zero clears
+func writePollHold(metadataPath string, metadata models.SecretsFileMetadata, holdLimit int64, holdUntil int64) {
+	metadata.PollHoldLimit, metadata.PollHoldUntil = holdLimit, holdUntil
 	if err := WriteMetadataFile(metadataPath, metadata); !err.IsNil() {
 		utils.LogDebugError(err.Unwrap())
 		utils.LogDebug(err.Message)
