@@ -245,6 +245,9 @@ func WatchSecrets(host string, verifyTLS bool, apiKey string, project string, co
 // pollTimeout is short so that a poll that hangs can't stall fetching secrets
 var pollTimeout = 2 * time.Second
 
+// maxPollRetryAfter is the longest a poll service can ask for a hold to last
+const maxPollRetryAfter = 15 * time.Minute
+
 // PollResult whether secrets have changed
 type PollResult int
 
@@ -253,6 +256,8 @@ const (
 	PollUnavailable PollResult = iota
 	PollCurrent
 	PollChanged
+	// PollHold the poll service asks to keep the cached secrets, without a download, until it's polled again
+	PollHold
 )
 
 // noRedirects has a client return a redirect as the response, in place of following it
@@ -260,16 +265,16 @@ func noRedirects(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
 }
 
-// PollSecretsChange since the download that returned the specified poll etag
-func PollSecretsChange(host string, verifyTLS bool, pollETag string) (PollResult, Error) {
+// PollSecretsChange since the download that returned the specified poll etag. A hold comes with how long to wait before polling again
+func PollSecretsChange(host string, verifyTLS bool, pollETag string) (PollResult, time.Duration, Error) {
 	url, err := generateURL(host, "/v4/secrets/poll", nil)
 	if err != nil {
-		return PollUnavailable, Error{Err: err, Message: "Unable to generate url"}
+		return PollUnavailable, 0, Error{Err: err, Message: "Unable to generate url"}
 	}
 
 	req, err := http.NewRequest("GET", url.String(), nil)
 	if err != nil {
-		return PollUnavailable, Error{Err: err, Message: "Unable to submit request"}
+		return PollUnavailable, 0, Error{Err: err, Message: "Unable to submit request"}
 	}
 
 	req.Header.Set("If-None-Match", strconv.Quote(pollETag))
@@ -285,7 +290,7 @@ func PollSecretsChange(host string, verifyTLS bool, pollETag string) (PollResult
 	// the response has no body, and its status is the answer
 	response, err := request(req, verifyTLS, client, 1, false)
 	if response == nil {
-		return PollUnavailable, Error{Err: err, Message: "Unable to poll for secrets changes"}
+		return PollUnavailable, 0, Error{Err: err, Message: "Unable to poll for secrets changes"}
 	}
 	defer func() {
 		if closeErr := response.Body.Close(); closeErr != nil {
@@ -295,12 +300,30 @@ func PollSecretsChange(host string, verifyTLS bool, pollETag string) (PollResult
 
 	switch response.StatusCode {
 	case http.StatusNotModified:
-		return PollCurrent, Error{}
+		return PollCurrent, 0, Error{}
 	case http.StatusOK:
-		return PollChanged, Error{}
+		return PollChanged, 0, Error{}
+	case http.StatusServiceUnavailable, http.StatusTooManyRequests:
+		// without a number of seconds to wait, this is a failure like any other
+		if retryAfter, ok := pollRetryAfter(response.Header.Get("Retry-After")); ok {
+			return PollHold, retryAfter, Error{}
+		}
 	}
 
-	return PollUnavailable, Error{Err: fmt.Errorf("Request failed with HTTP %d", response.StatusCode), Message: "Unable to poll for secrets changes", Code: response.StatusCode}
+	return PollUnavailable, 0, Error{Err: fmt.Errorf("Request failed with HTTP %d", response.StatusCode), Message: "Unable to poll for secrets changes", Code: response.StatusCode}
+}
+
+// pollRetryAfter parses a Retry-After of delta-seconds, clamped to between a second and maxPollRetryAfter. an HTTP-date isn't accepted
+func pollRetryAfter(value string) (time.Duration, bool) {
+	seconds, err := strconv.ParseUint(value, 10, 64)
+	// a number too large to parse is still a number of seconds
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return 0, false
+	}
+	if seconds > uint64(maxPollRetryAfter/time.Second) {
+		return maxPollRetryAfter, true
+	}
+	return max(time.Duration(seconds)*time.Second, time.Second), true
 }
 
 // secretsDownloadURL for the v3 and v4 downloads, which take the same params

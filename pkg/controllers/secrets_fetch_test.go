@@ -293,6 +293,163 @@ func TestFetchSecretsPollOutage(t *testing.T) {
 	assert.Equal(t, 1, stub.count(v4DownloadPath))
 }
 
+func respondHold(statusCode int, retryAfter string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", retryAfter)
+		w.WriteHeader(statusCode)
+	}
+}
+
+func readMetadata(t *testing.T, path string) models.SecretsFileMetadata {
+	metadata, err := MetadataFile(path)
+	assert.True(t, err.IsNil())
+	return metadata
+}
+
+func setPollHold(t *testing.T, path string, holdSince time.Time, holdUntil time.Time) {
+	metadata := readMetadata(t, path)
+	metadata.PollHoldSince, metadata.PollHoldUntil = holdSince.Unix(), holdUntil.Unix()
+	err := WriteMetadataFile(path, metadata)
+	assert.True(t, err.IsNil())
+}
+
+func TestFetchSecretsPollHold(t *testing.T) {
+	for _, statusCode := range []int{http.StatusServiceUnavailable, http.StatusTooManyRequests} {
+		t.Run(http.StatusText(statusCode), func(t *testing.T) {
+			stub := newStubAPI(t)
+			stub.handle(v4DownloadPath, v4Download(pollETagA, `{"SECRET":"1"}`))
+			fetch := newSecretsFetch(t, stub.URL)
+			fetch.run()
+
+			stub.handle(pollPath, respondHold(statusCode, "60"))
+			stub.handle(v4DownloadPath, v4Download(pollETagB, `{"SECRET":"2"}`))
+			stub.handle(v3DownloadPath, v3Download("v3-etag", `{"SECRET":"2"}`))
+			before := time.Now().Unix()
+			secrets, fromCache := fetch.run()
+			after := time.Now().Unix()
+			assert.Equal(t, `{"SECRET":"1"}`, secrets)
+			assert.True(t, fromCache)
+			assert.Equal(t, 1, stub.count(pollPath))
+			assert.Equal(t, 1, stub.count(v4DownloadPath))
+			assert.Equal(t, 0, stub.count(v3DownloadPath))
+
+			metadata := readMetadata(t, fetch.metadataPath)
+			assert.Equal(t, pollETagA, metadata.PollETag)
+			assert.GreaterOrEqual(t, metadata.PollHoldSince, before)
+			assert.LessOrEqual(t, metadata.PollHoldSince, after)
+			assert.Equal(t, metadata.PollHoldSince+60, metadata.PollHoldUntil)
+
+			// until the hold is over, the poll service isn't asked again
+			stub.handle(pollPath, respond(http.StatusOK, ""))
+			secrets, fromCache = fetch.run()
+			assert.Equal(t, `{"SECRET":"1"}`, secrets)
+			assert.True(t, fromCache)
+			assert.Equal(t, 1, stub.count(pollPath))
+			assert.Equal(t, 1, stub.count(v4DownloadPath))
+			assert.Equal(t, 0, stub.count(v3DownloadPath))
+		})
+	}
+}
+
+func TestFetchSecretsPollHoldStreak(t *testing.T) {
+	stub := newStubAPI(t)
+	stub.handle(v4DownloadPath, v4Download(pollETagA, `{"SECRET":"1"}`))
+	fetch := newSecretsFetch(t, stub.URL)
+	fetch.run()
+
+	// a hold can't run past the end of the streak it continues
+	stub.handle(pollPath, respondHold(http.StatusServiceUnavailable, "300"))
+	holdSince := time.Now().Add(-14 * time.Minute)
+	setPollHold(t, fetch.metadataPath, holdSince, time.Now().Add(-time.Second))
+	_, fromCache := fetch.run()
+	assert.True(t, fromCache)
+	metadata := readMetadata(t, fetch.metadataPath)
+	assert.Equal(t, holdSince.Unix(), metadata.PollHoldSince)
+	assert.Equal(t, holdSince.Add(maxPollHold).Unix(), metadata.PollHoldUntil)
+
+	// once the streak has lasted for maxPollHold, the secrets are downloaded using v3
+	stub.handle(v3DownloadPath, v3Download("v3-etag", `{"SECRET":"1"}`))
+	setPollHold(t, fetch.metadataPath, time.Now().Add(-maxPollHold), time.Now().Add(-time.Second))
+	secrets, fromCache := fetch.run()
+	assert.Equal(t, `{"SECRET":"1"}`, secrets)
+	assert.False(t, fromCache)
+	assert.Equal(t, 2, stub.count(pollPath))
+	assert.Equal(t, 1, stub.count(v3DownloadPath))
+	assert.Equal(t, 1, stub.count(v4DownloadPath))
+	// v3 returned the secrets that the poll etag is for, which is kept, without the streak
+	metadata = readMetadata(t, fetch.metadataPath)
+	assert.Equal(t, pollETagA, metadata.PollETag)
+	assert.Zero(t, metadata.PollHoldSince)
+	assert.Zero(t, metadata.PollHoldUntil)
+
+	// the next hold begins a new streak
+	before := time.Now().Unix()
+	_, fromCache = fetch.run()
+	assert.True(t, fromCache)
+	assert.Equal(t, 3, stub.count(pollPath))
+	assert.Equal(t, 1, stub.count(v3DownloadPath))
+	assert.GreaterOrEqual(t, readMetadata(t, fetch.metadataPath).PollHoldSince, before)
+}
+
+func TestFetchSecretsPollEndsHold(t *testing.T) {
+	testCases := map[string]http.HandlerFunc{
+		"not modified": respond(http.StatusNotModified, ""),
+		"changed":      respond(http.StatusOK, ""),
+	}
+
+	for name, poll := range testCases {
+		t.Run(name, func(t *testing.T) {
+			stub := newStubAPI(t)
+			stub.handle(v4DownloadPath, v4Download(pollETagA, `{"SECRET":"1"}`))
+			fetch := newSecretsFetch(t, stub.URL)
+			fetch.run()
+
+			stub.handle(pollPath, poll)
+			setPollHold(t, fetch.metadataPath, time.Now().Add(-5*time.Minute), time.Now().Add(-time.Second))
+			fetch.run()
+			assert.Equal(t, 1, stub.count(pollPath))
+			metadata := readMetadata(t, fetch.metadataPath)
+			assert.Equal(t, pollETagA, metadata.PollETag)
+			assert.Zero(t, metadata.PollHoldSince)
+			assert.Zero(t, metadata.PollHoldUntil)
+		})
+	}
+}
+
+func TestFetchSecretsReadonlyFallbackDoesNotHold(t *testing.T) {
+	stub := newStubAPI(t)
+	stub.handle(v4DownloadPath, v4Download(pollETagA, `{"SECRET":"1"}`))
+	fetch := newSecretsFetch(t, stub.URL)
+	fetch.run()
+	metadataFile := readFile(t, fetch.metadataPath)
+
+	// with nowhere to remember the hold, its streak could never end, so the secrets are downloaded using v3
+	fetch.fallbackOpts.Readonly = true
+	stub.handle(pollPath, respondHold(http.StatusServiceUnavailable, "60"))
+	stub.handle(v3DownloadPath, v3Download("v3-etag", `{"SECRET":"2"}`))
+	secrets, fromCache := fetch.run()
+	assert.Equal(t, `{"SECRET":"2"}`, secrets)
+	assert.False(t, fromCache)
+	assert.Equal(t, 1, stub.count(pollPath))
+	assert.Equal(t, 1, stub.count(v4DownloadPath))
+	assert.Equal(t, 1, stub.count(v3DownloadPath))
+	assert.Equal(t, metadataFile, readFile(t, fetch.metadataPath))
+}
+
+func TestFetchSecretsPollHoldTooFarAhead(t *testing.T) {
+	stub := newStubAPI(t)
+	stub.handle(v4DownloadPath, v4Download(pollETagA, `{"SECRET":"1"}`))
+	stub.handle(pollPath, respond(http.StatusNotModified, ""))
+	fetch := newSecretsFetch(t, stub.URL)
+	fetch.run()
+
+	// as when the clock has gone back since the hold was written
+	setPollHold(t, fetch.metadataPath, time.Now(), time.Now().Add(time.Hour))
+	_, fromCache := fetch.run()
+	assert.True(t, fromCache)
+	assert.Equal(t, 1, stub.count(pollPath))
+}
+
 func TestFetchSecretsDownloadsWhenCacheIsNotPollable(t *testing.T) {
 	testCases := map[string]func(t *testing.T, fetch *secretsFetch){
 		"fallback file is missing": func(t *testing.T, fetch *secretsFetch) {
@@ -567,6 +724,7 @@ func TestFetchSecretsDoesNotLogPollETag(t *testing.T) {
 			respond(http.StatusServiceUnavailable, `{"messages":[`+r.Header.Get("If-None-Match")+`],"success":false}`)(w, r)
 		},
 		http.RedirectHandler("/"+pollETagA, http.StatusFound).ServeHTTP,
+		respondHold(http.StatusServiceUnavailable, "60"),
 	}
 	for _, poll := range polls {
 		// download using v4, so that the next fetch polls

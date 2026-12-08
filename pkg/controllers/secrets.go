@@ -427,7 +427,8 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 	writeFallbackFile := fallbackOpts.Enable && !fallbackOpts.Readonly && nameTransformer == nil
 
 	// poll for changes to the cached secrets, and download using v4 when they have changed or aren't cached.
-	// any failure leaves the fetch to v3, and isn't remembered, so the next fetch tries v4 again
+	// any failure leaves the fetch to v3, and isn't remembered, so the next fetch tries v4 again. the poll service
+	// can instead ask for a hold, which is remembered, so that an outage of it doesn't send every client to v3 at once
 	var pollable models.SecretsFileMetadata
 	var cachedSecrets []byte
 	if enableCache {
@@ -437,11 +438,27 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 		// with no cached secrets to poll for, download as if they had changed
 		poll := http.PollChanged
 		if pollable.PollETag != "" {
+			now := time.Now()
+			// a clock that went back could otherwise hold for longer than a hold can last
+			holdUntil := time.Unix(pollable.PollHoldUntil, 0)
+			if now.Before(holdUntil) && holdUntil.Sub(now) <= maxPollHold {
+				utils.LogDebug("Holding cached secrets from fallback file until the next poll")
+				return cachedSecrets, true
+			}
+
+			var retryAfter time.Duration
 			var httpErr http.Error
-			poll, httpErr = http.PollSecretsChange(localConfig.APIHost.Value, utils.GetBool(localConfig.VerifyTLS.Value, true), pollable.PollETag)
+			poll, retryAfter, httpErr = http.PollSecretsChange(localConfig.APIHost.Value, utils.GetBool(localConfig.VerifyTLS.Value, true), pollable.PollETag)
 			if poll == http.PollUnavailable {
 				utils.LogDebug("Unable to poll for secrets changes, using v3")
 				utils.LogDebugError(httpErr.Unwrap())
+			}
+			// a hold is remembered in the metadata file, so a read-only fallback can't hold, as its hold could never end
+			if poll == http.PollHold && writeFallbackFile && holdSecrets(metadataPath, pollable, now, retryAfter) {
+				return cachedSecrets, true
+			}
+			if poll == http.PollCurrent && writeFallbackFile && (pollable.PollHoldSince != 0 || pollable.PollHoldUntil != 0) {
+				writePollHold(metadataPath, pollable, 0, 0)
 			}
 		}
 		if poll == http.PollCurrent {
@@ -548,6 +565,41 @@ func downloadSecretsV4(localConfig models.ScopedOptions, fallbackOpts FallbackOp
 	}
 
 	return response, true
+}
+
+// maxPollHold is the longest that one streak of holds can keep the cached secrets from being downloaded
+const maxPollHold = 15 * time.Minute
+
+// holdSecrets records a hold, and returns whether the cached secrets can be held. once a streak of holds has lasted
+// for maxPollHold, the streak is ended so the secrets are downloaded using v3, and the next hold begins a new streak
+func holdSecrets(metadataPath string, metadata models.SecretsFileMetadata, now time.Time, retryAfter time.Duration) bool {
+	holdSince := now
+	if metadata.PollHoldSince != 0 {
+		holdSince = time.Unix(metadata.PollHoldSince, 0)
+	}
+
+	if now.Sub(holdSince) >= maxPollHold {
+		utils.LogDebug("Cached secrets have been held for too long, using v3")
+		writePollHold(metadataPath, metadata, 0, 0)
+		return false
+	}
+
+	holdUntil := now.Add(retryAfter)
+	if streakEnd := holdSince.Add(maxPollHold); holdUntil.After(streakEnd) {
+		holdUntil = streakEnd
+	}
+	utils.LogDebug(fmt.Sprintf("Poll service asked to hold for %s, using cached secrets from fallback file", retryAfter))
+	writePollHold(metadataPath, metadata, holdSince.Unix(), holdUntil.Unix())
+	return true
+}
+
+// writePollHold writes the metadata file with the specified hold streak, which zero clears
+func writePollHold(metadataPath string, metadata models.SecretsFileMetadata, holdSince int64, holdUntil int64) {
+	metadata.PollHoldSince, metadata.PollHoldUntil = holdSince, holdUntil
+	if err := WriteMetadataFile(metadataPath, metadata); !err.IsNil() {
+		utils.LogDebugError(err.Unwrap())
+		utils.LogDebug(err.Message)
+	}
 }
 
 // secretsRequestIdentity identifies what a secrets download asks for, as the secrets cached for one request can't answer another

@@ -23,6 +23,9 @@ type SecretsFileMetadata struct {
 	// a v4 download stores these for the next fetch to poll with
 	PollETag        string `json:"poll_etag,omitempty" yaml:"poll_etag,omitempty"`
 	RequestIdentity string `json:"request_identity,omitempty" yaml:"request_identity,omitempty"`
+	// a hold from the poll service, as unix seconds: when the streak of holds began, and when to poll again
+	PollHoldSince int64 `json:"poll_hold_since,omitempty" yaml:"poll_hold_since,omitempty"`
+	PollHoldUntil int64 `json:"poll_hold_until,omitempty" yaml:"poll_hold_until,omitempty"`
 }
 
 // ParseSecretsFileMetadata parse secrets file metadata
