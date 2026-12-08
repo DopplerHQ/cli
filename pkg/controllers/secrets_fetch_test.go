@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -427,6 +428,31 @@ func TestFetchSecretsPollHoldStreak(t *testing.T) {
 	assert.Equal(t, 4, stub.count(pollPath))
 	assert.Equal(t, 1, stub.count(v3DownloadPath))
 	assertNewPollHoldStreak(t, readMetadata(t, fetch.metadataPath), before, time.Now())
+}
+
+func TestFetchSecretsPollHoldNotSaved(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory permissions don't stop the write")
+	}
+
+	stub := newStubAPI(t)
+	stub.handle(v4DownloadPath, v4Download(pollETagA, `{"SECRET":"1"}`))
+	fetch := newSecretsFetch(t, stub.URL)
+	metadataDir := t.TempDir()
+	fetch.metadataPath = filepath.Join(metadataDir, "metadata")
+	fetch.run()
+
+	// the metadata file can still be read
+	assert.NoError(t, os.Chmod(metadataDir, 0500))
+	t.Cleanup(func() { _ = os.Chmod(metadataDir, 0700) })
+	stub.handle(pollPath, respondHold(http.StatusServiceUnavailable, "60"))
+	stub.handle(v3DownloadPath, v3Download("v3-etag", `{"SECRET":"2"}`))
+	secrets, fromCache := fetch.run()
+	assert.Equal(t, `{"SECRET":"2"}`, secrets)
+	assert.False(t, fromCache)
+	assert.Equal(t, 1, stub.count(pollPath))
+	assert.Equal(t, 1, stub.count(v3DownloadPath))
+	assert.Zero(t, readMetadata(t, fetch.metadataPath).PollHoldUntil)
 }
 
 func TestFetchSecretsPollEndsHold(t *testing.T) {

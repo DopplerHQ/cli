@@ -599,18 +599,24 @@ func holdSecrets(metadataPath string, metadata models.SecretsFileMetadata, retry
 
 	// rounded up, so the hold doesn't end early
 	holdUntil := now.Add(retryAfter + time.Second - 1).Unix()
+	// a hold that isn't saved could never end, as its streak would begin again on every fetch
+	if !writePollHold(metadataPath, metadata, limit.Unix(), min(holdUntil, limit.Unix())) {
+		utils.LogDebug("Unable to save the hold, using v3")
+		return false
+	}
 	utils.LogDebug(fmt.Sprintf("Poll service asked to hold for %s, using cached secrets from fallback file", retryAfter))
-	writePollHold(metadataPath, metadata, limit.Unix(), min(holdUntil, limit.Unix()))
 	return true
 }
 
-// writePollHold writes the metadata file with the specified streak of holds, which zero clears
-func writePollHold(metadataPath string, metadata models.SecretsFileMetadata, holdLimit int64, holdUntil int64) {
+// writePollHold writes the metadata file with the specified streak of holds, which zero clears, and returns whether it was written
+func writePollHold(metadataPath string, metadata models.SecretsFileMetadata, holdLimit int64, holdUntil int64) bool {
 	metadata.PollHoldLimit, metadata.PollHoldUntil = holdLimit, holdUntil
 	if err := WriteMetadataFile(metadataPath, metadata); !err.IsNil() {
 		utils.LogDebugError(err.Unwrap())
 		utils.LogDebug(err.Message)
+		return false
 	}
+	return true
 }
 
 // secretsRequestIdentity identifies what a secrets download asks for, as the secrets cached for one request can't answer another
