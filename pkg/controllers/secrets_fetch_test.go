@@ -398,6 +398,7 @@ func TestFetchSecretsPollEndsHold(t *testing.T) {
 	testCases := map[string]http.HandlerFunc{
 		"not modified": respond(http.StatusNotModified, ""),
 		"changed":      respond(http.StatusOK, ""),
+		"unavailable":  respond(http.StatusServiceUnavailable, ""),
 	}
 
 	for name, poll := range testCases {
@@ -407,7 +408,10 @@ func TestFetchSecretsPollEndsHold(t *testing.T) {
 			fetch := newSecretsFetch(t, stub.URL)
 			fetch.run()
 
+			// the downloads that follow write nothing
 			stub.handle(pollPath, poll)
+			stub.handle(v4DownloadPath, http.NotFound)
+			stub.handle(v3DownloadPath, respond(http.StatusNotModified, ""))
 			setPollHold(t, fetch.metadataPath, time.Now().Add(-5*time.Minute), time.Now().Add(-time.Second))
 			fetch.run()
 			assert.Equal(t, 1, stub.count(pollPath))
@@ -437,6 +441,18 @@ func TestFetchSecretsReadonlyFallbackDoesNotHold(t *testing.T) {
 	assert.Equal(t, 1, stub.count(v4DownloadPath))
 	assert.Equal(t, 1, stub.count(v3DownloadPath))
 	assert.Equal(t, metadataFile, readFile(t, fetch.metadataPath))
+
+	// nor is a hold saved by a fetch that could write the metadata file
+	fetch.fallbackOpts.Readonly = false
+	stub.handle(v3DownloadPath, v3Download("v3-etag", `{"SECRET":"1"}`))
+	fetch.run()
+	assert.NotZero(t, readMetadata(t, fetch.metadataPath).PollHoldUntil)
+	fetch.fallbackOpts.Readonly = true
+	stub.handle(v3DownloadPath, v3Download("v3-etag", `{"SECRET":"2"}`))
+	secrets, fromCache = fetch.run()
+	assert.Equal(t, `{"SECRET":"2"}`, secrets)
+	assert.False(t, fromCache)
+	assert.Equal(t, 3, stub.count(pollPath))
 }
 
 // a fetch made because the secrets have changed, as when watching them, gets the new secrets

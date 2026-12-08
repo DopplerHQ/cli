@@ -442,7 +442,7 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 			now := time.Now()
 			// a clock that went back could otherwise hold for longer than a hold can last
 			holdUntil := time.Unix(pollable.PollHoldUntil, 0)
-			if allowPollHold && now.Before(holdUntil) && holdUntil.Sub(now) <= http.MaxPollHold {
+			if allowPollHold && writeFallbackFile && now.Before(holdUntil) && holdUntil.Sub(now) <= http.MaxPollHold {
 				utils.LogDebug("Holding cached secrets from fallback file until the next poll")
 				return cachedSecrets, true
 			}
@@ -458,7 +458,8 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 			if poll == http.PollHold && allowPollHold && writeFallbackFile && holdSecrets(metadataPath, pollable, now, retryAfter) {
 				return cachedSecrets, true
 			}
-			if poll == http.PollCurrent && writeFallbackFile && (pollable.PollHoldSince != 0 || pollable.PollHoldUntil != 0) {
+			// any other answer ends the streak of holds, whatever the download that follows does
+			if poll != http.PollHold && writeFallbackFile && (pollable.PollHoldSince != 0 || pollable.PollHoldUntil != 0) {
 				writePollHold(metadataPath, pollable, 0, 0)
 			}
 		}
