@@ -97,14 +97,10 @@ func MetadataFile(path string) (models.SecretsFileMetadata, Error) {
 }
 
 // WriteMetadataFile writes the contents of the metadata file
-func WriteMetadataFile(path string, etag string, hash string) Error {
+func WriteMetadataFile(path string, metadata models.SecretsFileMetadata) Error {
 	utils.LogDebug(fmt.Sprintf("Writing ETag to metadata file %s", path))
 
-	metadata := models.SecretsFileMetadata{
-		Version: "1",
-		ETag:    etag,
-		Hash:    hash,
-	}
+	metadata.Version = "1"
 
 	metadataBytes, err := yaml.Marshal(metadata)
 	if err != nil {

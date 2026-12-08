@@ -165,7 +165,17 @@ func DeleteRequest(url *url.URL, verifyTLS bool, headers map[string]string, body
 	return statusCode, respHeaders, body, nil
 }
 
-func request(req *http.Request, verifyTLS bool, allowTimeout bool, allowRetry bool) (*http.Response, error) {
+// timeoutClient returns a client that times out long-running requests
+func timeoutClient() *http.Client {
+	client := &http.Client{}
+	// set http timeout
+	if UseTimeout {
+		client.Timeout = TimeoutDuration
+	}
+	return client
+}
+
+func request(req *http.Request, verifyTLS bool, client *http.Client, attempts int, allowRetry bool) (*http.Response, error) {
 	// set headers
 	req.Header.Set("client-sdk", "go-cli")
 	req.Header.Set("client-version", version.ProgramVersion)
@@ -179,12 +189,6 @@ func request(req *http.Request, verifyTLS bool, allowTimeout bool, allowRetry bo
 
 	// close the connection after reading the response, to help prevent socket exhaustion
 	req.Close = true
-
-	client := &http.Client{}
-	// set http timeout
-	if allowTimeout && UseTimeout {
-		client.Timeout = TimeoutDuration
-	}
 
 	// set TLS config
 	tlsConfig := &tls.Config{
@@ -241,7 +245,7 @@ func request(req *http.Request, verifyTLS bool, allowTimeout bool, allowRetry bo
 	var response *http.Response
 	response = nil
 
-	err = utils.Retry(RequestAttempts, 500*time.Millisecond, func() error {
+	err = utils.Retry(attempts, 500*time.Millisecond, func() error {
 		// disable semgrep rule b/c we properly check that resp isn't nil before using it within the err block
 		resp, err := client.Do(req) // nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable
 		if err != nil {
@@ -292,7 +296,7 @@ func request(req *http.Request, verifyTLS bool, allowTimeout bool, allowRetry bo
 
 func performSSERequest(req *http.Request, verifyTLS bool, handler func([]byte)) (int, http.Header, error) {
 	// nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable
-	response, requestErr := request(req, verifyTLS, false, false)
+	response, requestErr := request(req, verifyTLS, &http.Client{}, RequestAttempts, false)
 	if requestErr != nil {
 		statusCode := 0
 		if response != nil {
@@ -331,7 +335,10 @@ func performSSERequest(req *http.Request, verifyTLS bool, handler func([]byte)) 
 }
 
 func performRequest(req *http.Request, verifyTLS bool) (int, http.Header, []byte, error) {
-	response, requestErr := request(req, verifyTLS, true, true)
+	return readResponse(request(req, verifyTLS, timeoutClient(), RequestAttempts, true))
+}
+
+func readResponse(response *http.Response, requestErr error) (int, http.Header, []byte, error) {
 	if response != nil {
 		defer func() {
 			if closeErr := response.Body.Close(); closeErr != nil {
