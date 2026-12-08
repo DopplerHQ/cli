@@ -533,7 +533,7 @@ func downloadSecrets(cmd *cobra.Command, args []string) {
 	}
 
 	// FetchSecrets returns raw bytes and supports caching/fallback for all formats
-	body, _ := controllers.FetchSecrets(localConfig, enableCache, fallbackOpts, metadataPath, nameTransformer, dynamicSecretsTTL, format, nil)
+	body, _ := controllers.FetchSecrets(localConfig, enableCache, fallbackOpts, metadataPath, nameTransformer, dynamicSecretsTTL, format, nil, true)
 
 	if !saveFile {
 		utils.Print(string(body))

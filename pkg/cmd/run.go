@@ -269,9 +269,10 @@ doppler run --mount secrets.json -- cat secrets.json`,
 			}()
 		}
 
-		startProcess := func() {
+		// a fetch made because the secrets may have changed can't be held, as the hold would keep the old ones
+		startProcess := func(allowPollHold bool) {
 			// Fetch secrets (returns raw bytes, supports caching/fallback for all formats)
-			secretsBytes, fromCache := controllers.FetchSecrets(localConfig, enableCache, fallbackOpts, metadataPath, nameTransformer, dynamicSecretsTTL, format, secretsToInclude)
+			secretsBytes, fromCache := controllers.FetchSecrets(localConfig, enableCache, fallbackOpts, metadataPath, nameTransformer, dynamicSecretsTTL, format, secretsToInclude, allowPollHold)
 
 			secretsFetchedAt := time.Now()
 			if secretsFetchedAt.After(lastSecretsFetch) {
@@ -427,7 +428,7 @@ doppler run --mount secrets.json -- cat secrets.json`,
 					return
 				}
 
-				startProcess()
+				startProcess(false)
 			} else if event.Type == "connected" {
 				utils.LogDebug("Connected to secrets stream")
 
@@ -436,7 +437,7 @@ doppler run --mount secrets.json -- cat secrets.json`,
 				if watchedValuesMayBeStale {
 					watchMutex.Lock()
 					defer watchMutex.Unlock()
-					startProcess()
+					startProcess(false)
 				}
 			} else if event.Type == "ping" {
 				// do nothing
@@ -445,7 +446,7 @@ doppler run --mount secrets.json -- cat secrets.json`,
 			}
 		}
 
-		startProcess()
+		startProcess(true)
 
 		if enableLivenessPing {
 			startLivenessPing()

@@ -145,6 +145,7 @@ type secretsFetch struct {
 	dynamicSecretsTTL time.Duration
 	format            models.SecretsFormat
 	secretNames       []string
+	allowPollHold     bool
 }
 
 func newSecretsFetch(t *testing.T, host string) secretsFetch {
@@ -157,15 +158,16 @@ func newSecretsFetch(t *testing.T, host string) secretsFetch {
 			EnclaveProject: models.ScopedOption{Value: "project"},
 			EnclaveConfig:  models.ScopedOption{Value: "config"},
 		},
-		enableCache:  true,
-		fallbackOpts: FallbackOptions{Enable: true, Path: filepath.Join(dir, "fallback"), Passphrase: "passphrase"},
-		metadataPath: filepath.Join(dir, "metadata"),
-		format:       models.JSON,
+		enableCache:   true,
+		fallbackOpts:  FallbackOptions{Enable: true, Path: filepath.Join(dir, "fallback"), Passphrase: "passphrase"},
+		metadataPath:  filepath.Join(dir, "metadata"),
+		format:        models.JSON,
+		allowPollHold: true,
 	}
 }
 
 func (fetch secretsFetch) run() (string, bool) {
-	secrets, fromCache := FetchSecrets(fetch.localConfig, fetch.enableCache, fetch.fallbackOpts, fetch.metadataPath, fetch.nameTransformer, fetch.dynamicSecretsTTL, fetch.format, fetch.secretNames)
+	secrets, fromCache := FetchSecrets(fetch.localConfig, fetch.enableCache, fetch.fallbackOpts, fetch.metadataPath, fetch.nameTransformer, fetch.dynamicSecretsTTL, fetch.format, fetch.secretNames, fetch.allowPollHold)
 	return string(secrets), fromCache
 }
 
@@ -435,6 +437,36 @@ func TestFetchSecretsReadonlyFallbackDoesNotHold(t *testing.T) {
 	assert.Equal(t, 1, stub.count(v4DownloadPath))
 	assert.Equal(t, 1, stub.count(v3DownloadPath))
 	assert.Equal(t, metadataFile, readFile(t, fetch.metadataPath))
+}
+
+// a fetch made because the secrets have changed, as when watching them, gets the new secrets
+func TestFetchSecretsWithoutPollHold(t *testing.T) {
+	stub := newStubAPI(t)
+	stub.handle(v4DownloadPath, v4Download(pollETagA, `{"SECRET":"1"}`))
+	fetch := newSecretsFetch(t, stub.URL)
+	fetch.run()
+	metadataFile := readFile(t, fetch.metadataPath)
+
+	// the hold the poll service asks for leaves the fetch to v3, like a failure, and isn't remembered
+	fetch.allowPollHold = false
+	stub.handle(pollPath, respondHold(http.StatusServiceUnavailable, "60"))
+	stub.handle(v3DownloadPath, respond(http.StatusNotModified, ""))
+	fetch.run()
+	assert.Equal(t, 1, stub.count(pollPath))
+	assert.Equal(t, 1, stub.count(v3DownloadPath))
+	assert.Equal(t, metadataFile, readFile(t, fetch.metadataPath))
+
+	// a saved hold isn't honored either
+	fetch.allowPollHold = true
+	fetch.run()
+	assert.NotZero(t, readMetadata(t, fetch.metadataPath).PollHoldUntil)
+	fetch.allowPollHold = false
+	stub.handle(v3DownloadPath, v3Download("v3-etag", `{"SECRET":"2"}`))
+	secrets, fromCache := fetch.run()
+	assert.Equal(t, `{"SECRET":"2"}`, secrets)
+	assert.False(t, fromCache)
+	assert.Equal(t, 3, stub.count(pollPath))
+	assert.Equal(t, 2, stub.count(v3DownloadPath))
 }
 
 func TestFetchSecretsPollHoldTooFarAhead(t *testing.T) {

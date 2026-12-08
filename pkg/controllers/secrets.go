@@ -414,7 +414,8 @@ func PrepareSecrets(dopplerSecrets map[string]string, secretsBytes []byte, origi
 // FetchSecrets from Doppler and handle fallback file.
 // It returns a tuple of the raw response bytes and a boolean of whether the result was from a cache/fallback file.
 // The caller is responsible for parsing the bytes if needed (e.g., JSON to map for env injection).
-func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOpts FallbackOptions, metadataPath string, nameTransformer *models.SecretsNameTransformer, dynamicSecretsTTL time.Duration, format models.SecretsFormat, secretNames []string) ([]byte, bool) {
+// allowPollHold is false when the secrets are known to have changed, so that a hold from the poll service can't keep the old ones.
+func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOpts FallbackOptions, metadataPath string, nameTransformer *models.SecretsNameTransformer, dynamicSecretsTTL time.Duration, format models.SecretsFormat, secretNames []string, allowPollHold bool) ([]byte, bool) {
 	if fallbackOpts.Exclusive {
 		if !fallbackOpts.Enable {
 			utils.HandleError(errors.New("Conflict: unable to specify --no-fallback with " + fallbackOpts.ExclusiveFlag))
@@ -441,7 +442,7 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 			now := time.Now()
 			// a clock that went back could otherwise hold for longer than a hold can last
 			holdUntil := time.Unix(pollable.PollHoldUntil, 0)
-			if now.Before(holdUntil) && holdUntil.Sub(now) <= http.MaxPollHold {
+			if allowPollHold && now.Before(holdUntil) && holdUntil.Sub(now) <= http.MaxPollHold {
 				utils.LogDebug("Holding cached secrets from fallback file until the next poll")
 				return cachedSecrets, true
 			}
@@ -454,7 +455,7 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 				utils.LogDebugError(httpErr.Unwrap())
 			}
 			// a hold is remembered in the metadata file, so a read-only fallback can't hold, as its hold could never end
-			if poll == http.PollHold && writeFallbackFile && holdSecrets(metadataPath, pollable, now, retryAfter) {
+			if poll == http.PollHold && allowPollHold && writeFallbackFile && holdSecrets(metadataPath, pollable, now, retryAfter) {
 				return cachedSecrets, true
 			}
 			if poll == http.PollCurrent && writeFallbackFile && (pollable.PollHoldSince != 0 || pollable.PollHoldUntil != 0) {
