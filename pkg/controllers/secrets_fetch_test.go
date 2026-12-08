@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/DopplerHQ/cli/pkg/crypto"
+	clihttp "github.com/DopplerHQ/cli/pkg/http"
 	"github.com/DopplerHQ/cli/pkg/models"
 	"github.com/DopplerHQ/cli/pkg/utils"
 	"github.com/stretchr/testify/assert"
@@ -365,11 +366,11 @@ func TestFetchSecretsPollHoldStreak(t *testing.T) {
 	assert.True(t, fromCache)
 	metadata := readMetadata(t, fetch.metadataPath)
 	assert.Equal(t, holdSince.Unix(), metadata.PollHoldSince)
-	assert.Equal(t, holdSince.Add(maxPollHold).Unix(), metadata.PollHoldUntil)
+	assert.Equal(t, holdSince.Add(clihttp.MaxPollHold).Unix(), metadata.PollHoldUntil)
 
-	// once the streak has lasted for maxPollHold, the secrets are downloaded using v3
+	// once the streak has lasted for MaxPollHold, the secrets are downloaded using v3
 	stub.handle(v3DownloadPath, v3Download("v3-etag", `{"SECRET":"1"}`))
-	setPollHold(t, fetch.metadataPath, time.Now().Add(-maxPollHold), time.Now().Add(-time.Second))
+	setPollHold(t, fetch.metadataPath, time.Now().Add(-clihttp.MaxPollHold), time.Now().Add(-time.Second))
 	secrets, fromCache := fetch.run()
 	assert.Equal(t, `{"SECRET":"1"}`, secrets)
 	assert.False(t, fromCache)

@@ -66,16 +66,16 @@ func TestPollSecretsChangeHold(t *testing.T) {
 		result     PollResult
 		delay      time.Duration
 	}{
-		"service unavailable":          {statusCode: http.StatusServiceUnavailable, retryAfter: "30", result: PollHold, delay: 30 * time.Second},
-		"too many requests":            {statusCode: http.StatusTooManyRequests, retryAfter: "30", result: PollHold, delay: 30 * time.Second},
-		"no retry after":               {statusCode: http.StatusServiceUnavailable, result: PollUnavailable},
-		"http date":                    {statusCode: http.StatusServiceUnavailable, retryAfter: "Wed, 21 Oct 2026 07:28:00 GMT", result: PollUnavailable},
-		"negative":                     {statusCode: http.StatusServiceUnavailable, retryAfter: "-30", result: PollUnavailable},
-		"fraction":                     {statusCode: http.StatusServiceUnavailable, retryAfter: "1.5", result: PollUnavailable},
-		"other status":                 {statusCode: http.StatusInternalServerError, retryAfter: "30", result: PollUnavailable},
-		"zero is clamped":              {statusCode: http.StatusServiceUnavailable, retryAfter: "0", result: PollHold, delay: time.Second},
-		"an hour is clamped":           {statusCode: http.StatusServiceUnavailable, retryAfter: "3600", result: PollHold, delay: 15 * time.Minute},
-		"too large to parse is capped": {statusCode: http.StatusTooManyRequests, retryAfter: "99999999999999999999999", result: PollHold, delay: 15 * time.Minute},
+		"service unavailable": {statusCode: http.StatusServiceUnavailable, retryAfter: "30", result: PollHold, delay: 30 * time.Second},
+		"too many requests":   {statusCode: http.StatusTooManyRequests, retryAfter: "30", result: PollHold, delay: 30 * time.Second},
+		"no retry after":      {statusCode: http.StatusServiceUnavailable, result: PollUnavailable},
+		"http date":           {statusCode: http.StatusServiceUnavailable, retryAfter: "Wed, 21 Oct 2026 07:28:00 GMT", result: PollUnavailable},
+		"negative":            {statusCode: http.StatusServiceUnavailable, retryAfter: "-30", result: PollUnavailable},
+		"fraction":            {statusCode: http.StatusServiceUnavailable, retryAfter: "1.5", result: PollUnavailable},
+		"other status":        {statusCode: http.StatusInternalServerError, retryAfter: "30", result: PollUnavailable},
+		"zero is clamped":     {statusCode: http.StatusServiceUnavailable, retryAfter: "0", result: PollHold, delay: time.Second},
+		"an hour is clamped":  {statusCode: http.StatusServiceUnavailable, retryAfter: "3600", result: PollHold, delay: 15 * time.Minute},
+		"too large to parse":  {statusCode: http.StatusTooManyRequests, retryAfter: "99999999999999999999999", result: PollUnavailable},
 	}
 
 	for name, testCase := range testCases {

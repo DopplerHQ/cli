@@ -441,7 +441,7 @@ func FetchSecrets(localConfig models.ScopedOptions, enableCache bool, fallbackOp
 			now := time.Now()
 			// a clock that went back could otherwise hold for longer than a hold can last
 			holdUntil := time.Unix(pollable.PollHoldUntil, 0)
-			if now.Before(holdUntil) && holdUntil.Sub(now) <= maxPollHold {
+			if now.Before(holdUntil) && holdUntil.Sub(now) <= http.MaxPollHold {
 				utils.LogDebug("Holding cached secrets from fallback file until the next poll")
 				return cachedSecrets, true
 			}
@@ -567,25 +567,22 @@ func downloadSecretsV4(localConfig models.ScopedOptions, fallbackOpts FallbackOp
 	return response, true
 }
 
-// maxPollHold is the longest that one streak of holds can keep the cached secrets from being downloaded
-const maxPollHold = 15 * time.Minute
-
 // holdSecrets records a hold, and returns whether the cached secrets can be held. once a streak of holds has lasted
-// for maxPollHold, the streak is ended so the secrets are downloaded using v3, and the next hold begins a new streak
+// for MaxPollHold, the streak is ended so the secrets are downloaded using v3, and the next hold begins a new streak
 func holdSecrets(metadataPath string, metadata models.SecretsFileMetadata, now time.Time, retryAfter time.Duration) bool {
 	holdSince := now
 	if metadata.PollHoldSince != 0 {
 		holdSince = time.Unix(metadata.PollHoldSince, 0)
 	}
 
-	if now.Sub(holdSince) >= maxPollHold {
+	if now.Sub(holdSince) >= http.MaxPollHold {
 		utils.LogDebug("Cached secrets have been held for too long, using v3")
 		writePollHold(metadataPath, metadata, 0, 0)
 		return false
 	}
 
 	holdUntil := now.Add(retryAfter)
-	if streakEnd := holdSince.Add(maxPollHold); holdUntil.After(streakEnd) {
+	if streakEnd := holdSince.Add(http.MaxPollHold); holdUntil.After(streakEnd) {
 		holdUntil = streakEnd
 	}
 	utils.LogDebug(fmt.Sprintf("Poll service asked to hold for %s, using cached secrets from fallback file", retryAfter))

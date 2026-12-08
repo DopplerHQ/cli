@@ -245,8 +245,8 @@ func WatchSecrets(host string, verifyTLS bool, apiKey string, project string, co
 // pollTimeout is short so that a poll that hangs can't stall fetching secrets
 var pollTimeout = 2 * time.Second
 
-// maxPollRetryAfter is the longest a poll service can ask for a hold to last
-const maxPollRetryAfter = 15 * time.Minute
+// MaxPollHold is the longest a poll service can ask for a hold to last, and about how long a streak of holds can last
+const MaxPollHold = 15 * time.Minute
 
 // PollResult whether secrets have changed
 type PollResult int
@@ -313,15 +313,14 @@ func PollSecretsChange(host string, verifyTLS bool, pollETag string) (PollResult
 	return PollUnavailable, 0, Error{Err: fmt.Errorf("Request failed with HTTP %d", response.StatusCode), Message: "Unable to poll for secrets changes", Code: response.StatusCode}
 }
 
-// pollRetryAfter parses a Retry-After of delta-seconds, clamped to between a second and maxPollRetryAfter. an HTTP-date isn't accepted
+// pollRetryAfter parses a Retry-After of delta-seconds, clamped to between a second and MaxPollHold. an HTTP-date isn't accepted
 func pollRetryAfter(value string) (time.Duration, bool) {
 	seconds, err := strconv.ParseUint(value, 10, 64)
-	// a number too large to parse is still a number of seconds
-	if err != nil && !errors.Is(err, strconv.ErrRange) {
+	if err != nil {
 		return 0, false
 	}
-	if seconds > uint64(maxPollRetryAfter/time.Second) {
-		return maxPollRetryAfter, true
+	if seconds > uint64(MaxPollHold/time.Second) {
+		return MaxPollHold, true
 	}
 	return max(time.Duration(seconds)*time.Second, time.Second), true
 }
