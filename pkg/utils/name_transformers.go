@@ -34,12 +34,40 @@ func UpperCamel(name string) string {
 	return strings.Join(parts, "")
 }
 
+func Camel(name string) string {
+	upperCamel := UpperCamel(name)
+	if len(upperCamel) == 0 {
+		return ""
+	}
+	return strings.ToLower(upperCamel[0:1]) + upperCamel[1:]
+}
+
+func LowerKebab(name string) string {
+	return strings.ReplaceAll(strings.ToLower(name), "_", "-")
+}
+
+func LowerSnake(name string) string {
+	return strings.ToLower(name)
+}
+
+func TFVar(name string) string {
+	return "TF_VAR_" + strings.ToLower(name)
+}
+
 func DotNETNameTransform(name string) string {
 	var parts []string
 	for _, part := range strings.Split(name, "__") {
 		parts = append(parts, UpperCamel(part))
 	}
 	return strings.Join(parts, ":")
+}
+
+func DotNETEnvNameTransform(name string) string {
+	var parts []string
+	for _, part := range strings.Split(name, "__") {
+		parts = append(parts, UpperCamel(part))
+	}
+	return strings.Join(parts, "__")
 }
 
 func MapToEnvFormat(secrets map[string]string, wrapInQuotes bool) []string {

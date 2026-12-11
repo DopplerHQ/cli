@@ -285,10 +285,14 @@ func RenderSecretsTemplate(templateBody string, secretsMap map[string]string) st
 	return buffer.String()
 }
 
-func MissingSecrets(secrets map[string]string, secretsToInclude []string) []string {
+func MissingSecrets(secrets map[string]string, secretsToInclude []string, nameTransformer *models.SecretsNameTransformer) []string {
 	var missingSecrets []string
 	for _, name := range secretsToInclude {
-		if _, ok := secrets[name]; !ok {
+		lookupName := name
+		if nameTransformer != nil {
+			lookupName = nameTransformer.Transform(name)
+		}
+		if _, ok := secrets[lookupName]; !ok {
 			missingSecrets = append(missingSecrets, name)
 		}
 	}
@@ -314,9 +318,9 @@ func CheckForDangerousSecretNames(secrets map[string]string) error {
 	return nil
 }
 
-func ValidateSecrets(secrets map[string]string, secretsToInclude []string, exitOnMissingIncludedSecrets bool, mountOptions MountOptions) {
+func ValidateSecrets(secrets map[string]string, secretsToInclude []string, exitOnMissingIncludedSecrets bool, mountOptions MountOptions, nameTransformer *models.SecretsNameTransformer) {
 	if len(secretsToInclude) > 0 {
-		missingSecrets := MissingSecrets(secrets, secretsToInclude)
+		missingSecrets := MissingSecrets(secrets, secretsToInclude, nameTransformer)
 		if len(missingSecrets) > 0 {
 			err := fmt.Errorf("the following secrets you are trying to include do not exist in your config:\n- %v", strings.Join(missingSecrets, "\n- "))
 			if exitOnMissingIncludedSecrets {
