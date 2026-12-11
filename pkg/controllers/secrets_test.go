@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DopplerHQ/cli/pkg/models"
 	"github.com/DopplerHQ/cli/pkg/utils"
 	"github.com/stretchr/testify/assert"
 )
@@ -172,4 +173,85 @@ func TestPrepareSecretsMountsRawBytes(t *testing.T) {
 	content, readErr := os.ReadFile(secretsPath)
 	assert.NoError(t, readErr)
 	assert.Equal(t, secretsBytes, content, "mounted file should contain raw bytes from backend")
+}
+
+func TestMissingSecretsWithNameTransformer(t *testing.T) {
+	testCases := []struct {
+		name            string
+		secrets         map[string]string
+		include         []string
+		nameTransformer *models.SecretsNameTransformer
+		expectedMissing []string
+	}{
+		{
+			name:            "nil transformer matches untransformed names",
+			secrets:         map[string]string{"SOME_SECRET": "value"},
+			include:         []string{"SOME_SECRET", "OTHER_SECRET"},
+			nameTransformer: nil,
+			expectedMissing: []string{"OTHER_SECRET"},
+		},
+		{
+			name:            "tf-var transformer",
+			secrets:         map[string]string{"TF_VAR_some_secret": "value"},
+			include:         []string{"SOME_SECRET"},
+			nameTransformer: models.TFVarTransformer,
+			expectedMissing: nil,
+		},
+		{
+			name:            "upper-camel transformer",
+			secrets:         map[string]string{"SomeSecret": "value"},
+			include:         []string{"SOME_SECRET"},
+			nameTransformer: models.UpperCamelTransformer,
+			expectedMissing: nil,
+		},
+		{
+			name:            "camel transformer",
+			secrets:         map[string]string{"someSecret": "value"},
+			include:         []string{"SOME_SECRET"},
+			nameTransformer: models.CamelTransformer,
+			expectedMissing: nil,
+		},
+		{
+			name:            "lower-kebab transformer",
+			secrets:         map[string]string{"some-secret": "value"},
+			include:         []string{"SOME_SECRET"},
+			nameTransformer: models.LowerKebabTransformer,
+			expectedMissing: nil,
+		},
+		{
+			name:            "lower-snake transformer",
+			secrets:         map[string]string{"some_secret": "value"},
+			include:         []string{"SOME_SECRET"},
+			nameTransformer: models.LowerSnakeTransformer,
+			expectedMissing: nil,
+		},
+		{
+			name:            "dotnet transformer",
+			secrets:         map[string]string{"Some:SecretName": "value"},
+			include:         []string{"SOME__SECRET_NAME"},
+			nameTransformer: models.DotNETTransformer,
+			expectedMissing: nil,
+		},
+		{
+			name:            "dotnet-env transformer",
+			secrets:         map[string]string{"Some__SecretName": "value"},
+			include:         []string{"SOME__SECRET_NAME"},
+			nameTransformer: models.DotNETEnvTransformer,
+			expectedMissing: nil,
+		},
+		{
+			name:            "reports original secret name when missing with transformer",
+			secrets:         map[string]string{"TF_VAR_some_secret": "value"},
+			include:         []string{"SOME_SECRET", "MISSING_SECRET"},
+			nameTransformer: models.TFVarTransformer,
+			expectedMissing: []string{"MISSING_SECRET"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			missing := MissingSecrets(tc.secrets, tc.include, tc.nameTransformer)
+			assert.Equal(t, tc.expectedMissing, missing)
+		})
+	}
 }

@@ -15,10 +15,37 @@ limitations under the License.
 */
 package models
 
+import "github.com/DopplerHQ/cli/pkg/utils"
+
 type SecretsNameTransformer struct {
 	Name      string
 	Type      string
 	EnvCompat bool
+}
+
+// Transform converts a secret name using the transformer's naming convention.
+func (t *SecretsNameTransformer) Transform(name string) string {
+	if t == nil {
+		return name
+	}
+	switch t.Type {
+	case UpperCamelTransformer.Type:
+		return utils.UpperCamel(name)
+	case CamelTransformer.Type:
+		return utils.Camel(name)
+	case LowerKebabTransformer.Type:
+		return utils.LowerKebab(name)
+	case LowerSnakeTransformer.Type:
+		return utils.LowerSnake(name)
+	case TFVarTransformer.Type:
+		return utils.TFVar(name)
+	case DotNETTransformer.Type:
+		return utils.DotNETNameTransform(name)
+	case DotNETEnvTransformer.Type:
+		return utils.DotNETEnvNameTransform(name)
+	default:
+		return name
+	}
 }
 
 var UpperCamelTransformer = &SecretsNameTransformer{

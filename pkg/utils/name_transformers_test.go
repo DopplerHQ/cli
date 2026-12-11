@@ -59,6 +59,84 @@ func TestDotNETNameTransform(t *testing.T) {
 	}
 }
 
+func TestCamel(t *testing.T) {
+	testCases := []testCase{
+		{"", ""},
+		{"TEST", "test"},
+		{"TEST_", "test"},
+		{"TEST_SECRET", "testSecret"},
+		{"TEST_SECRET_NAME", "testSecretName"},
+		{"TEST__SECRET", "testSecret"},
+	}
+
+	for _, testCase := range testCases {
+		nameTransform := Camel(testCase.name)
+		if testCase.nameTransform != nameTransform {
+			t.Errorf("Expected '%s' to be '%s' but got '%s'", testCase.name, testCase.nameTransform, nameTransform)
+		}
+	}
+}
+
+func TestLowerKebab(t *testing.T) {
+	testCases := []testCase{
+		{"TEST", "test"},
+		{"TEST_SECRET", "test-secret"},
+		{"TEST_SECRET_NAME", "test-secret-name"},
+	}
+
+	for _, testCase := range testCases {
+		nameTransform := LowerKebab(testCase.name)
+		if testCase.nameTransform != nameTransform {
+			t.Errorf("Expected '%s' to be '%s' but got '%s'", testCase.name, testCase.nameTransform, nameTransform)
+		}
+	}
+}
+
+func TestLowerSnake(t *testing.T) {
+	testCases := []testCase{
+		{"TEST", "test"},
+		{"TEST_SECRET", "test_secret"},
+	}
+
+	for _, testCase := range testCases {
+		nameTransform := LowerSnake(testCase.name)
+		if testCase.nameTransform != nameTransform {
+			t.Errorf("Expected '%s' to be '%s' but got '%s'", testCase.name, testCase.nameTransform, nameTransform)
+		}
+	}
+}
+
+func TestTFVar(t *testing.T) {
+	testCases := []testCase{
+		{"TEST", "TF_VAR_test"},
+		{"SOME_SECRET", "TF_VAR_some_secret"},
+	}
+
+	for _, testCase := range testCases {
+		nameTransform := TFVar(testCase.name)
+		if testCase.nameTransform != nameTransform {
+			t.Errorf("Expected '%s' to be '%s' but got '%s'", testCase.name, testCase.nameTransform, nameTransform)
+		}
+	}
+}
+
+func TestDotNETEnvNameTransform(t *testing.T) {
+	testCases := []testCase{
+		{"TEST", "Test"},
+		{"TEST_", "Test"},
+		{"TEST_SECRET", "TestSecret"},
+		{"TEST_SECRET_NAME", "TestSecretName"},
+		{"TEST__SECRET", "Test__Secret"},
+	}
+
+	for _, testCase := range testCases {
+		nameTransform := DotNETEnvNameTransform(testCase.name)
+		if testCase.nameTransform != nameTransform {
+			t.Errorf("Expected '%s' to be '%s' but got '%s'", testCase.name, testCase.nameTransform, nameTransform)
+		}
+	}
+}
+
 func TestMapToDotNETJSONFormat(t *testing.T) {
 	secrets := map[string]string{
 		"TEST":             "",
