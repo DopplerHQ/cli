@@ -36,8 +36,8 @@ var loginCmd = &cobra.Command{
 	Short: "Authenticate to Doppler",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		localConfig := configuration.LocalConfig(cmd)
-		prevConfig := configuration.Get(configuration.Scope)
+		localConfig := configuration.LocalConfigWithoutKeyring(cmd)
+		prevConfig := configuration.GetWithoutKeyring(configuration.Scope)
 		yes := utils.GetBoolFlag(cmd, "yes")
 		overwrite := utils.GetBoolFlag(cmd, "overwrite")
 		copyAuthCode := !utils.GetBoolFlag(cmd, "no-copy")
