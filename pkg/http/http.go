@@ -241,7 +241,25 @@ func request(req *http.Request, verifyTLS bool, allowTimeout bool, allowRetry bo
 	var response *http.Response
 	response = nil
 
+	attempt := 0
 	err = utils.Retry(RequestAttempts, 500*time.Millisecond, func() error {
+		if attempt > 0 {
+			if response != nil {
+				if closeErr := response.Body.Close(); closeErr != nil {
+					utils.LogDebug(closeErr.Error())
+				}
+				response = nil
+			}
+			if req.GetBody != nil {
+				body, bodyErr := req.GetBody()
+				if bodyErr != nil {
+					return utils.StopRetryError(bodyErr)
+				}
+				req.Body = body
+			}
+		}
+		attempt++
+
 		// disable semgrep rule b/c we properly check that resp isn't nil before using it within the err block
 		resp, err := client.Do(req) // nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable
 		if err != nil {
