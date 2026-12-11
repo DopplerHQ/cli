@@ -39,8 +39,8 @@ var oidcLoginCmd = &cobra.Command{
 	Short: "Authenticate to Doppler with a service account identity via an OIDC token",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		localConfig := configuration.LocalConfig(cmd)
-		prevConfig := configuration.Get(configuration.Scope)
+		localConfig := configuration.LocalConfigWithoutKeyring(cmd)
+		prevConfig := configuration.GetWithoutKeyring(configuration.Scope)
 		identity := cmd.Flag("identity").Value.String()
 		token := cmd.Flag("token").Value.String()
 		verifyTLS := utils.GetBool(localConfig.VerifyTLS.Value, true)

@@ -53,7 +53,7 @@ func GetKeyring(id string) (string, Error) {
 		if err == keyring.ErrUnsupportedPlatform {
 			return "", Error{Err: err, Message: "Your OS does not support keyring"}
 		} else if err == keyring.ErrNotFound {
-			return "", Error{Err: err, Message: "Token not found in system keyring"}
+			return "", Error{Err: err, Message: "Token not found in system keyring. Run 'doppler login' to re-authenticate, or 'doppler configure unset token' to clear the stale reference"}
 		} else {
 			return "", Error{Err: err, Message: "Unable to retrieve value from system keyring"}
 		}

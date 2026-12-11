@@ -125,6 +125,15 @@ func SetVersionCheck(version models.VersionCheck) {
 
 // Get the config at the specified scope
 func Get(scope string) models.ScopedOptions {
+	return getScopedConfig(scope, true)
+}
+
+// GetWithoutKeyring retrieves the config at the specified scope without resolving keyring tokens
+func GetWithoutKeyring(scope string) models.ScopedOptions {
+	return getScopedConfig(scope, false)
+}
+
+func getScopedConfig(scope string, resolveKeyring bool) models.ScopedOptions {
 	var normalizedScope string
 	var err error
 	if normalizedScope, err = NormalizeScope(scope); err != nil {
@@ -160,7 +169,7 @@ func Get(scope string) models.ScopedOptions {
 		}
 	}
 
-	if IsKeyringSecret(scopedConfig.Token.Value) {
+	if resolveKeyring && IsKeyringSecret(scopedConfig.Token.Value) {
 		utils.LogDebug(fmt.Sprintf("Retrieving %s from system keyring", models.ConfigToken.String()))
 		token, err := GetKeyring(scopedConfig.Token.Value)
 		if !err.IsNil() {
@@ -175,8 +184,17 @@ func Get(scope string) models.ScopedOptions {
 
 // LocalConfig retrieves the config for the scoped directory
 func LocalConfig(cmd *cobra.Command) models.ScopedOptions {
-	// config file (lowest priority)
-	localConfig := Get(Scope)
+	return localConfig(cmd, true)
+}
+
+// LocalConfigWithoutKeyring retrieves the config for the scoped directory without resolving keyring tokens
+func LocalConfigWithoutKeyring(cmd *cobra.Command) models.ScopedOptions {
+	return localConfig(cmd, false)
+}
+
+func localConfig(cmd *cobra.Command, resolveKeyring bool) models.ScopedOptions {
+	// config file (lowest priority); defer keyring lookup until after env/flag overrides
+	localConfig := getScopedConfig(Scope, false)
 
 	// environment variables
 	if CanReadEnv {
@@ -275,6 +293,16 @@ func LocalConfig(cmd *cobra.Command) models.ScopedOptions {
 		} else {
 			localConfig.EnclaveConfig.Source = models.DefaultValueSource.String()
 		}
+	}
+
+	if resolveKeyring && localConfig.Token.Source == models.ConfigFileSource.String() && IsKeyringSecret(localConfig.Token.Value) {
+		utils.LogDebug(fmt.Sprintf("Retrieving %s from system keyring", models.ConfigToken.String()))
+		token, err := GetKeyring(localConfig.Token.Value)
+		if !err.IsNil() {
+			utils.HandleError(err.Unwrap(), err.Message)
+		}
+
+		localConfig.Token.Value = token
 	}
 
 	return localConfig
