@@ -469,6 +469,10 @@ doppler run --mount secrets.json -- cat secrets.json`,
 					// will still be 200. we should retry these requests
 					// if connection could not be established to the server (statusCode 0), we'll also retry
 					canRetry := http.IsRetry(statusCode, headers.Get("content-type")) || statusCode == 200 || statusCode == 0
+					// the server rejected the request, include the API's error message(s)
+					if statusCode != 200 && statusCode != 0 && e != nil {
+						msg = fmt.Sprintf("%s. %s", msg, e)
+					}
 					if canRetry {
 						msg += ". Will retry"
 					}

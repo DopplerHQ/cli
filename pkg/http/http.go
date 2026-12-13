@@ -293,20 +293,36 @@ func request(req *http.Request, verifyTLS bool, allowTimeout bool, allowRetry bo
 func performSSERequest(req *http.Request, verifyTLS bool, handler func([]byte)) (int, http.Header, error) {
 	// nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable
 	response, requestErr := request(req, verifyTLS, false, false)
-	if requestErr != nil {
-		statusCode := 0
-		if response != nil {
-			statusCode = response.StatusCode
-		}
-		return statusCode, nil, requestErr
-	}
-
 	if response != nil {
 		defer func() {
 			if closeErr := response.Body.Close(); closeErr != nil {
 				utils.LogDebug(closeErr.Error())
 			}
 		}()
+	}
+	if requestErr != nil {
+		statusCode := 0
+		if response != nil {
+			statusCode = response.StatusCode
+			// fetch the error message from the API if possible
+			if contentType := response.Header.Get("content-type"); strings.HasPrefix(contentType, "application/json") {
+				body, err := ioutil.ReadAll(response.Body)
+				if err != nil {
+					utils.LogDebug(fmt.Sprintf("Unable to read response body: \n%s", err))
+					return statusCode, nil, requestErr
+				}
+				var errResponse errorResponse
+				err = json.Unmarshal(body, &errResponse)
+				if err != nil {
+					utils.LogDebug(fmt.Sprintf("Unable to parse response body: \n%s", string(body)))
+					return statusCode, nil, requestErr
+				}
+				if len(errResponse.Messages) > 0 {
+					return statusCode, nil, errors.New(strings.Join(errResponse.Messages, "\n"))
+				}
+			}
+		}
+		return statusCode, nil, requestErr
 	}
 
 	headers := response.Header.Clone()
