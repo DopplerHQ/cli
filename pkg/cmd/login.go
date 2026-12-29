@@ -92,16 +92,29 @@ var loginCmd = &cobra.Command{
 			utils.HandleError(errors.New("Unable to parse API response"))
 		}
 
+		copiedAuthCode := false
 		if copyAuthCode {
 			if err := utils.CopyToClipboard(code); err != nil {
 				utils.PrintWarning("Unable to copy to clipboard")
+			} else {
+				copiedAuthCode = true
 			}
 		}
+		clearAuthCode := func() {
+			if copiedAuthCode {
+				if err := utils.ClearClipboardIfEquals(code); err != nil {
+					utils.LogDebugError(err)
+				}
+				copiedAuthCode = false
+			}
+		}
+		defer clearAuthCode()
 
 		openBrowser := yes || utils.Silent || utils.ConfirmationPrompt("Open the authorization page in your browser?", true)
 		if openBrowser {
 			if err := open.Run(authURL); err != nil {
 				if utils.Silent {
+					clearAuthCode()
 					utils.HandleError(err, "Unable to launch a browser")
 				}
 
@@ -123,6 +136,7 @@ var loginCmd = &cobra.Command{
 		for {
 			// we do not respect --no-timeout here
 			if time.Now().After(completeBy) {
+				clearAuthCode()
 				utils.HandleError(fmt.Errorf("login timed out after %d minutes", int(timeout.Minutes())))
 			}
 
@@ -132,12 +146,14 @@ var loginCmd = &cobra.Command{
 					time.Sleep(2 * time.Second)
 					continue
 				}
+				clearAuthCode()
 				utils.HandleError(err.Unwrap(), err.Message)
 			}
 
 			response = resp
 			break
 		}
+		clearAuthCode()
 
 		if response == nil {
 			utils.HandleError(errors.New("unexpected API response"))

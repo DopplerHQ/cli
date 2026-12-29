@@ -136,3 +136,44 @@ func TestGetFilePath(t *testing.T) {
 		t.Error(fmt.Sprintf("Got %s, expected %s", path, "/root"))
 	}
 }
+
+func TestClearClipboardIfEquals(t *testing.T) {
+	origRead := clipboardReadAll
+	origWrite := clipboardWriteAll
+	origUnsupported := clipboardIsUnsupported
+	defer func() {
+		clipboardReadAll = origRead
+		clipboardWriteAll = origWrite
+		clipboardIsUnsupported = origUnsupported
+	}()
+
+	state := ""
+	clipboardIsUnsupported = func() bool { return false }
+	clipboardReadAll = func() (string, error) { return state, nil }
+	clipboardWriteAll = func(text string) error {
+		state = text
+		return nil
+	}
+
+	if err := CopyToClipboard("AUTH-CODE-1"); err != nil {
+		t.Fatalf("CopyToClipboard: %v", err)
+	}
+	if state != "AUTH-CODE-1" {
+		t.Fatalf("expected clipboard to hold AUTH-CODE-1, got %q", state)
+	}
+	if err := ClearClipboardIfEquals("AUTH-CODE-1"); err != nil {
+		t.Fatalf("ClearClipboardIfEquals: %v", err)
+	}
+	if state != "" {
+		t.Fatalf("expected clipboard to be cleared, got %q", state)
+	}
+
+	// Do not overwrite unrelated clipboard contents copied later.
+	state = "user-copied-value"
+	if err := ClearClipboardIfEquals("AUTH-CODE-1"); err != nil {
+		t.Fatalf("ClearClipboardIfEquals unrelated: %v", err)
+	}
+	if state != "user-copied-value" {
+		t.Fatalf("expected unrelated clipboard value preserved, got %q", state)
+	}
+}
