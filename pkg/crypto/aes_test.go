@@ -104,3 +104,25 @@ func TestEncrypt(t *testing.T) {
 		t.Error("Invalid plaintext when decrypting base64 value")
 	}
 }
+
+func TestDecryptRejectsInvalidRounds(t *testing.T) {
+	cases := []struct {
+		name       string
+		ciphertext string
+	}{
+		{"negative rounds v3", "hex:-1:9bc0a6db97dadea4-0d16d53716f505651f894aba-00"},
+		{"zero rounds v4", "4:base64:0:qwbkFMWB7FE=-Ew968YdkAXRb6l46-AA=="},
+		{"excessive rounds v4", "4:base64:2147483647:qwbkFMWB7FE=-Ew968YdkAXRb6l46-AA=="},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Decrypt(originalPassphrase, []byte(tc.ciphertext))
+			if err == nil {
+				t.Fatalf("Decrypt(%q) expected error, got nil", tc.ciphertext)
+			}
+			if err.Error() != "Invalid number of derivation rounds" {
+				t.Fatalf("Decrypt(%q) got unexpected error %q (rounds not rejected before KDF)", tc.ciphertext, err.Error())
+			}
+		})
+	}
+}

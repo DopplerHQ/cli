@@ -38,6 +38,9 @@ import (
 var currentFileVersion = models.FileVersions[4].Version
 
 func deriveKey(passphrase string, salt []byte, numRounds int) ([]byte, []byte, error) {
+	if numRounds < models.MinPbkdf2Rounds || numRounds > models.MaxPbkdf2Rounds {
+		return nil, nil, errors.New("Invalid number of derivation rounds")
+	}
 	if salt == nil {
 		salt = make([]byte, 8)
 		// http://www.ietf.org/rfc/rfc2898.txt
