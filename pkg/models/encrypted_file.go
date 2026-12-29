@@ -26,6 +26,8 @@ import (
 
 const Pbkdf2Rounds = 500000
 const LegacyPbkdf2Rounds = 50000
+const MinPbkdf2Rounds = 1
+const MaxPbkdf2Rounds = 5000000
 
 const Base64EncodingPrefix = "base64"
 const HexEncodingPrefix = "hex"
@@ -135,6 +137,9 @@ func (options *FileVersionOptions) Parse(ciphertext string) (EncryptedFile, erro
 		n, err := strconv.ParseInt(numRounds, 10, 32)
 		if err != nil {
 			return EncryptedFile{}, errors.New("Unable to parse number of rounds")
+		}
+		if n < MinPbkdf2Rounds || n > MaxPbkdf2Rounds {
+			return EncryptedFile{}, errors.New("Invalid number of derivation rounds")
 		}
 		file.NumRounds = int(n)
 	} else {
