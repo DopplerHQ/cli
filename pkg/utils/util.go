@@ -354,15 +354,36 @@ func SelectPrompt(message string, options []string, defaultOption string) string
 	return selectedProject
 }
 
+var (
+	clipboardIsUnsupported = func() bool { return clipboard.Unsupported }
+	clipboardReadAll       = clipboard.ReadAll
+	clipboardWriteAll      = clipboard.WriteAll
+)
+
 // CopyToClipboard copies text to the user's clipboard
 func CopyToClipboard(text string) error {
-	if !clipboard.Unsupported {
-		err := clipboard.WriteAll(text)
+	if !clipboardIsUnsupported() {
+		err := clipboardWriteAll(text)
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ClearClipboardIfEquals clears the clipboard only when it still holds expected.
+func ClearClipboardIfEquals(expected string) error {
+	if clipboardIsUnsupported() || expected == "" {
+		return nil
+	}
+	current, err := clipboardReadAll()
+	if err != nil {
+		return err
+	}
+	if current != expected {
+		return nil
+	}
+	return clipboardWriteAll("")
 }
 
 // HostOS the host OS
